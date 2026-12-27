@@ -160,6 +160,7 @@ export default function App() {
           onToggleMute={() => engineRef.current?.setMuted(!hud.muted)}
           onCycleTime={() => engineRef.current?.cycleTimeOfDay()}
           onInteract={() => engineRef.current?.triggerInteract()}
+          onJump={() => engineRef.current?.triggerJump()}
           onVirtualMove={(x, y) => engineRef.current?.setVirtualMove(x, y)}
           onVirtualRun={(run) => engineRef.current?.setVirtualRun(run)}
           onTouchLook={(dx, dy) => engineRef.current?.applyTouchLookDelta(dx, dy)}

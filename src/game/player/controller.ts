@@ -37,6 +37,11 @@ export class PlayerController {
   forwardAccel = 0;
   turnRate = 0;
   running = false;
+  airHeight = 0;
+  verticalVel = 0;
+  grounded = true;
+  justJumped = false;
+  justLanded = false;
 
   camYaw = 0; // looking toward -Z (North, straight toward Founder's Fountain & Meridian Tower)
   camPitch: number = CAMERA_CONFIG.defaultPitch;
@@ -47,6 +52,8 @@ export class PlayerController {
   private smoothCamPos = new THREE.Vector3(0, 5.2, 34);
   private smoothLookAt = new THREE.Vector3(0, 1.8, 25);
   private interactQueued = false;
+  private jumpQueued = false;
+  private coyoteTimer = 0;
 
   private isMouseDragging = false;
   private lastPointerX = 0;
@@ -64,6 +71,13 @@ export class PlayerController {
     this.forwardAccel = 0;
     this.turnRate = 0;
     this.running = false;
+    this.airHeight = 0;
+    this.verticalVel = 0;
+    this.grounded = true;
+    this.justJumped = false;
+    this.justLanded = false;
+    this.jumpQueued = false;
+    this.coyoteTimer = 0;
     this.keys.clear();
     this.virtualInput = { moveX: 0, moveY: 0, run: false };
     this.smoothCamPos.set(
@@ -95,6 +109,14 @@ export class PlayerController {
 
   queueInteract(): void {
     this.interactQueued = true;
+  }
+
+  queueJump(): void {
+    this.jumpQueued = true;
+  }
+
+  hasJumpIntent(): boolean {
+    return this.jumpQueued || this.keys.has('Space');
   }
 
   consumeInteract(): boolean {
@@ -139,6 +161,9 @@ export class PlayerController {
     this.keys.add(code);
     if (code === 'KeyE' && !e.repeat) {
       this.interactQueued = true;
+    }
+    if (code === 'Space' && !e.repeat) {
+      this.jumpQueued = true;
     }
   };
 
@@ -237,17 +262,49 @@ export class PlayerController {
     const targetGroundY = onRoadX || onRoadZ ? 0.02 : WORLD_CONFIG.sidewalkHeight;
     this.y = dampValue(this.y, targetGroundY, 16, dt);
 
-    playerGroup.position.set(this.x, this.y, this.z);
+    // Jump physics with short coyote window for responsive feel
+    this.justJumped = false;
+    this.justLanded = false;
+    if (this.grounded) {
+      this.coyoteTimer = 0.1;
+    } else {
+      this.coyoteTimer = Math.max(0, this.coyoteTimer - dt);
+    }
+
+    if (this.jumpQueued && (this.grounded || this.coyoteTimer > 0)) {
+      this.verticalVel = PLAYER_CONFIG.jumpVelocity;
+      this.grounded = false;
+      this.coyoteTimer = 0;
+      this.jumpQueued = false;
+      this.justJumped = true;
+    } else if (!this.grounded && this.jumpQueued) {
+      // Discard stale queued jumps while airborne so we don't accidentally bunny-hop
+      this.jumpQueued = false;
+    }
+
+    if (!this.grounded) {
+      this.airHeight += this.verticalVel * dt;
+      this.verticalVel -= PLAYER_CONFIG.gravity * dt;
+      if (this.airHeight <= 0) {
+        this.airHeight = 0;
+        this.verticalVel = 0;
+        this.grounded = true;
+        this.justLanded = true;
+      }
+    }
+
+    playerGroup.position.set(this.x, this.y + this.airHeight, this.z);
     playerGroup.rotation.y = this.yaw;
   }
 
   updateCamera(dt: number, camera: THREE.PerspectiveCamera, snap = false, reducedMotion = false): void {
     const horiz = Math.cos(this.camPitch) * this.camDist;
     const vert = Math.sin(this.camPitch) * this.camDist;
-    _lookGoal.set(this.x, this.y + CAMERA_CONFIG.targetHeight, this.z);
+    const camBaseY = this.y + this.airHeight * 0.4;
+    _lookGoal.set(this.x, camBaseY + CAMERA_CONFIG.targetHeight, this.z);
     _camGoal.set(
       this.x + Math.sin(this.camYaw) * horiz,
-      this.y + CAMERA_CONFIG.targetHeight + vert,
+      camBaseY + CAMERA_CONFIG.targetHeight + vert,
       this.z + Math.cos(this.camYaw) * horiz,
     );
 

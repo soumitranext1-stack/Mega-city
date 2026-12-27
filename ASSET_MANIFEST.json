@@ -18,19 +18,22 @@
       {
         "id": "player_craftsperson",
         "category": "characters",
-        "status": "glb_rigged_with_procedural_fallback",
+        "status": "vroid_cc0_anime_glb_with_fallback",
         "module": "src/game/player/glbCharacter.ts",
-        "asset": "public/assets/models/Xbot.glb",
-        "source": "Three.js official examples (mrdoob/three.js, MIT)",
-        "notes": "Motion-captured Mixamo-rigged humanoid (Xbot.glb) with crossfaded idle, walk, run, and agree clips, velocity-matched cadence, normalized walk Z-offset, and Master Craftsman slate-teal/charcoal materials. Falls back cleanly to the damped procedural LatheGeometry rig in src/game/player/character.ts."
+        "asset": "public/assets/models/anime_hero.glb",
+        "animations": "public/assets/models/anime_anims.json",
+        "source": "Pixiv VRoid Studio CC0 sample (HairSample_Male) + Mixamo locomotion clips from Three.js official examples (MIT)",
+        "notes": "Texture-optimized CC0 anime male protagonist GLB (17.6MB -> 4.2MB) with retargeted crossfaded idle/walk/run/agree Mixamo locomotion, matte anime PBR shading, and procedural LatheGeometry fallback."
       },
       {
         "id": "npc_pedestrians",
         "category": "characters",
-        "status": "procedural_lathe_rig",
-        "module": "src/game/player/character.ts",
-        "plannedProductionAsset": "assets/models/characters/npc_pack.glb",
-        "notes": "Shared skeletal rig with distinct role palettes (architect, shopkeeper, commuter, craftsperson) and height/skin/hair variation."
+        "status": "vroid_cc0_anime_glb_instanced_cast",
+        "module": "src/game/player/glbCharacter.ts",
+        "asset": "public/assets/models/anime_citizen.glb",
+        "animations": "public/assets/models/anime_anims.json",
+        "source": "Pixiv VRoid Studio CC0 samples (Sendagaya_Shibu & HairSample_Male) + Mixamo locomotion clips (MIT)",
+        "notes": "City pedestrians cloned via SkeletonUtils from shared anime_hero/anime_citizen templates with distinct Tops/Bottoms/Shoes/Hair color tints and distance-gated mixer updates."
       },
       {
         "id": "downtown_skyscrapers",

@@ -23,7 +23,7 @@ import {
   buildWarehouse,
   buildWayfindingKiosk,
 } from './assets';
-import { BLOCK_EDGE, ROAD_HALF_WIDTH, ROAD_LINES } from './districts';
+import { BLOCK_EDGE, LANDMARKS, ROAD_HALF_WIDTH, ROAD_LINES } from './districts';
 
 export interface CityWorld {
   root: THREE.Group;
@@ -31,6 +31,7 @@ export interface CityWorld {
   waterPlumes: THREE.Object3D[];
   waterRipples: THREE.Mesh[];
   updateStreaming: (playerX: number, playerZ: number, radius: number) => number;
+  updateLandmarkMarkers: (playerX: number, playerZ: number) => void;
   dispose: () => void;
 }
 
@@ -48,6 +49,20 @@ export function buildMegaCity(
   const waterPlumes: THREE.Object3D[] = [];
   const waterRipples: THREE.Mesh[] = [];
   const chunks = new Map<string, THREE.Group>();
+  const proxyChunks = new Map<string, THREE.Group>();
+  const localMaterials: THREE.Material[] = [];
+  const localTextures: THREE.Texture[] = [];
+
+  const accentMatCache = new Map<number, THREE.MeshBasicMaterial>();
+  const getAccentMat = (hex: number): THREE.MeshBasicMaterial => {
+    let m = accentMatCache.get(hex);
+    if (!m) {
+      m = new THREE.MeshBasicMaterial({ color: hex });
+      accentMatCache.set(hex, m);
+      localMaterials.push(m);
+    }
+    return m;
+  };
 
   const getChunk = (x: number, z: number): THREE.Group => {
     const cx = Math.floor(x / WORLD_CONFIG.chunkSize);
@@ -61,6 +76,63 @@ export function buildMegaCity(
       root.add(grp);
     }
     return grp;
+  };
+
+  const getProxyChunk = (x: number, z: number): THREE.Group => {
+    const cx = Math.floor(x / WORLD_CONFIG.chunkSize);
+    const cz = Math.floor(z / WORLD_CONFIG.chunkSize);
+    const key = chunkKey(cx, cz);
+    let grp = proxyChunks.get(key);
+    if (!grp) {
+      grp = new THREE.Group();
+      grp.name = `proxy_${key}`;
+      grp.visible = false;
+      proxyChunks.set(key, grp);
+      root.add(grp);
+    }
+    return grp;
+  };
+
+  /**
+   * Registers an ultra-lightweight (~12–24 tri) "frozen stand-in" box proxy in the
+   * matching chunk's proxy group. Shown automatically whenever the full detailed
+   * chunk streams out so buildings never pop into thin air at long distances.
+   */
+  const addProxyBox = (
+    x: number,
+    y: number,
+    z: number,
+    rotY: number,
+    w: number,
+    h: number,
+    d: number,
+    bodyMat: THREE.Material,
+    opts?: { accentHex?: number; hasSpire?: boolean },
+  ) => {
+    const grp = new THREE.Group();
+    const box = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), bodyMat);
+    box.position.y = h * 0.5;
+    grp.add(box);
+
+    const cap = new THREE.Mesh(
+      new THREE.BoxGeometry(w + 0.5, Math.min(1.4, Math.max(0.45, h * 0.04)), d + 0.5),
+      opts?.accentHex !== undefined ? getAccentMat(opts.accentHex) : mats.paintedSteelDark,
+    );
+    cap.position.y = h + Math.min(0.7, Math.max(0.22, h * 0.02));
+    grp.add(cap);
+
+    if (opts?.hasSpire) {
+      const spire = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.18, 0.45, 16, 6),
+        mats.paintedSteelDark,
+      );
+      spire.position.y = h + 8.5;
+      grp.add(spire);
+    }
+
+    grp.position.set(x, y, z);
+    grp.rotation.y = rotY;
+    getProxyChunk(x, z).add(grp);
   };
 
   const addStatic = (
@@ -431,13 +503,27 @@ export function buildMegaCity(
     addStatic(tableGrp, tx, swH, tz, 0, { w: 1.5, d: 1.5, pad: 0.1 });
   }
 
-  // Grand Multi-Tier Founder's Fountain
+  // Grand Multi-Tier Founder's Fountain + ultra-light distant stand-in
   const fountain = buildFountain(mats);
   fountain.traverse((o) => {
     if (o.userData.isWaterPlume) waterPlumes.push(o);
     if (o.userData.isWaterRipple && o instanceof THREE.Mesh) waterRipples.push(o);
   });
   addStatic(fountain, 0, swH, 0, 0, { w: 13.6, d: 13.6, pad: 0.35 });
+  {
+    const fProxy = new THREE.Group();
+    const basin = new THREE.Mesh(new THREE.CylinderGeometry(6.8, 7.1, 1.0, 12), mats.granite);
+    basin.position.y = 0.5;
+    fProxy.add(basin);
+    const pool = new THREE.Mesh(new THREE.CylinderGeometry(6.2, 6.2, 0.2, 12), mats.water);
+    pool.position.y = 0.95;
+    fProxy.add(pool);
+    const spout = new THREE.Mesh(new THREE.ConeGeometry(1.4, 4.6, 8), mats.stuccoLight);
+    spout.position.y = 2.6;
+    fProxy.add(spout);
+    fProxy.position.set(0, swH, 0);
+    getProxyChunk(0, 0).add(fProxy);
+  }
 
   // Circular plaza benches facing Founder's Fountain + litter bins
   for (let i = 0; i < 6; i++) {
@@ -455,6 +541,7 @@ export function buildMegaCity(
   // --- 5. SIGNATURE ARTISAN WORKSHOP HQ & CAFE VERDE ---
   const workshop = buildArtisanWorkshop(mats, maxAnisotropy);
   addStatic(workshop, -27, swH, 10, 0, { w: 15.6, d: 12.0, pad: 0.35 });
+  addProxyBox(-27, swH, 10, 0, 15.6, 7.6, 12.0, mats.brick, { accentHex: 0xc9742a });
 
   const cafe = buildRetailBuilding(mats, {
     width: 11.5,
@@ -467,6 +554,7 @@ export function buildMegaCity(
     maxAnisotropy,
   });
   addStatic(cafe, 31, swH, 22, -Math.PI * 0.5, { w: 11.5, d: 9.5, pad: 0.35 });
+  addProxyBox(31, swH, 22, -Math.PI * 0.5, 11.5, 5.2, 9.5, mats.stuccoLight, { accentHex: 0x2f6a4b });
 
   // --- 6. DOWNTOWN FINANCIAL DISTRICT (Cool, Warm & Bronze Glass Skyscrapers) ---
   addStatic(
@@ -485,6 +573,8 @@ export function buildMegaCity(
     0,
     { w: 24.4, d: 20.4, pad: 0.3 },
   );
+  addProxyBox(0, swH, -82, 0, 22, 68, 18, mats.glassTowerCool, { hasSpire: true });
+
   addStatic(
     buildSkyscraper(mats, {
       width: 18,
@@ -501,6 +591,8 @@ export function buildMegaCity(
     0,
     { w: 20.4, d: 20.4, pad: 0.3 },
   );
+  addProxyBox(-30, swH, -84, 0, 18, 54, 18, mats.glassTowerBronze);
+
   addStatic(
     buildSkyscraper(mats, { width: 17, depth: 17, height: 48, warm: true }),
     30,
@@ -509,6 +601,8 @@ export function buildMegaCity(
     0,
     { w: 19.4, d: 19.4, pad: 0.3 },
   );
+  addProxyBox(30, swH, -84, 0, 17, 48, 17, mats.glassTowerWarm);
+
   addStatic(
     buildSkyscraper(mats, { width: 20, depth: 20, height: 42, bronze: true }),
     -82,
@@ -517,6 +611,7 @@ export function buildMegaCity(
     0,
     { w: 22.4, d: 22.4, pad: 0.3 },
   );
+  addProxyBox(-82, swH, -84, 0, 20, 42, 20, mats.glassTowerBronze);
 
   // --- 7. COMMERCIAL SHOPPING ARCADE (East across avenue) ---
   addStatic(
@@ -536,6 +631,8 @@ export function buildMegaCity(
     -Math.PI * 0.5,
     { w: 14, d: 11, pad: 0.35 },
   );
+  addProxyBox(82, swH, -18, -Math.PI * 0.5, 14, 9.2, 11, mats.stuccoSand, { accentHex: 0x1f6f7e });
+
   addStatic(
     buildRetailBuilding(mats, {
       width: 15,
@@ -553,6 +650,8 @@ export function buildMegaCity(
     -Math.PI * 0.5,
     { w: 15, d: 11, pad: 0.35 },
   );
+  addProxyBox(82, swH, 0, -Math.PI * 0.5, 15, 12.6, 11, mats.brick, { accentHex: 0xb64b3a });
+
   addStatic(
     buildRetailBuilding(mats, {
       width: 13.5,
@@ -570,11 +669,14 @@ export function buildMegaCity(
     -Math.PI * 0.5,
     { w: 13.5, d: 11, pad: 0.35 },
   );
+  addProxyBox(82, swH, 18, -Math.PI * 0.5, 13.5, 9.2, 11, mats.stuccoLight, { accentHex: 0x354b63 });
   addStatic(buildBusShelter(mats), 65.5, swH, -6, -Math.PI * 0.5, { w: 4.6, d: 1.9, pad: 0.15 });
 
   // --- 8. INDUSTRIAL MANUFACTURING & TIMBER DEPOT ---
   addStatic(buildWarehouse(mats), -84, swH, 10, Math.PI * 0.5, { w: 20, d: 14, pad: 0.4 });
+  addProxyBox(-84, swH, 10, Math.PI * 0.5, 20, 9.2, 14, mats.concrete);
   addStatic(buildWarehouse(mats), -84, swH, -24, Math.PI * 0.5, { w: 20, d: 14, pad: 0.4 });
+  addProxyBox(-84, swH, -24, Math.PI * 0.5, 20, 9.2, 14, mats.concrete);
   addStatic(
     buildRetailBuilding(mats, {
       width: 14,
@@ -592,6 +694,7 @@ export function buildMegaCity(
     Math.PI * 0.5,
     { w: 14, d: 11, pad: 0.35 },
   );
+  addProxyBox(-82, swH, 82, Math.PI * 0.5, 14, 5.4, 11, mats.brick, { accentHex: 0xc9742a });
 
   // --- 9. RESIDENTIAL NEIGHBOURHOOD ---
   const townCoords: Array<[number, number, number, 'brick' | 'stucco' | 'sand']> = [
@@ -613,15 +716,20 @@ export function buildMegaCity(
       rot,
       { w: 11, d: 9.5, pad: 0.35 },
     );
+    const townMat =
+      variant === 'brick' ? mats.brick : variant === 'sand' ? mats.stuccoSand : mats.stuccoLight;
+    addProxyBox(tx, swH, tz, rot, 11, 10.6, 9.5, townMat);
   }
 
   // --- 10. LUXURY TERRACE DISTRICT ---
   addStatic(buildLuxuryVilla(mats), 82, swH, -82, 0, { w: 18, d: 15, pad: 0.35 });
+  addProxyBox(82, swH, -82, 0, 18, 7.6, 15, mats.stuccoLight, { accentHex: 0xc5a25d });
   addStatic(buildLuxuryVilla(mats), 104, swH, -82, -Math.PI * 0.5, { w: 18, d: 15, pad: 0.35 });
+  addProxyBox(104, swH, -82, -Math.PI * 0.5, 18, 7.6, 15, mats.stuccoLight, { accentHex: 0xc5a25d });
 
   // --- 11. PARKED BAY VEHICLES (seated flush on sidewalk elevation swH so tires never sink) ---
   const parkedConfigs: Array<[number, number, number, 'sedan' | 'suv' | 'van', number]> = [
-    [-19, 25, Math.PI * 0.5, 'van', 0xdce0e5],
+    [-19, 22.4, Math.PI * 0.5, 'van', 0xdce0e5],
     [40, 2, 0, 'sedan', 0x355c7d],
     [40, -14, Math.PI, 'suv', 0x7b3e3e],
     [68, 22, 0, 'sedan', 0x2d4a43],
@@ -716,6 +824,71 @@ export function buildMegaCity(
     root.add(tGrp);
   }
 
+  // --- 14. DISTANT LANDMARK LOCATOR MARKERS (fade in cleanly beyond 26m so places are easy to spot) ---
+  const MARKER_LABELS: Record<string, { label: string; y: number }> = {
+    artisan_workshop: { label: 'WORKSHOP HQ', y: 8.2 },
+    founders_fountain: { label: 'CIVIC PLAZA', y: 6.8 },
+    meridian_tower: { label: 'MERIDIAN TOWER', y: 12.2 },
+    harbor_arcade: { label: 'HARBOR ARCADE', y: 9.5 },
+    alder_residences: { label: 'ALDER STREET', y: 9.0 },
+    crestview_villa: { label: 'CRESTVIEW', y: 7.4 },
+    timber_depot: { label: 'TIMBER DEPOT', y: 8.2 },
+  };
+  const landmarkSprites: Array<{ sprite: THREE.Sprite; x: number; z: number; mat: THREE.SpriteMaterial }> = [];
+
+  for (const lm of LANDMARKS) {
+    const info = MARKER_LABELS[lm.id];
+    if (!info) continue;
+    const canvas = document.createElement('canvas');
+    canvas.width = 320;
+    canvas.height = 84;
+    const ctx = canvas.getContext('2d');
+    if (ctx) {
+      // Crisp floating dark slate tag with subtle accent bar
+      ctx.fillStyle = 'rgba(16, 24, 36, 0.84)';
+      ctx.fillRect(10, 4, 300, 56);
+      ctx.strokeStyle = 'rgba(255,255,255,0.24)';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(10, 4, 300, 56);
+      ctx.fillStyle = lm.accentHex;
+      ctx.fillRect(10, 4, 12, 56);
+
+      // Small downward pointer triangle so marker pins clearly to its building
+      ctx.fillStyle = lm.accentHex;
+      ctx.beginPath();
+      ctx.moveTo(150, 60);
+      ctx.lineTo(170, 60);
+      ctx.lineTo(160, 78);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.fillStyle = '#F6F3ED';
+      ctx.font = 'bold 25px "Barlow Condensed", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(info.label, 166, 33);
+    }
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.minFilter = THREE.LinearFilter;
+    localTextures.push(tex);
+    const mat = new THREE.SpriteMaterial({
+      map: tex,
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+      depthTest: false,
+    });
+    localMaterials.push(mat);
+    const sprite = new THREE.Sprite(mat);
+    sprite.position.set(lm.x, info.y, lm.z);
+    sprite.scale.set(10, 10 * (84 / 320), 1);
+    sprite.renderOrder = 10;
+    sprite.visible = false;
+    root.add(sprite);
+    landmarkSprites.push({ sprite, x: lm.x, z: lm.z, mat });
+  }
+
   let lastKey = '';
   let lastRadius = -1;
   let lastVisibleCount = 0;
@@ -739,13 +912,36 @@ export function buildMegaCity(
     chunks.forEach((grp, key) => {
       const show = active.has(key);
       grp.visible = show;
+      const proxy = proxyChunks.get(key);
+      if (proxy) proxy.visible = !show;
       if (show) visibleCount++;
+    });
+    // Ensure any proxy-only chunk stays visible as a frozen stand-in
+    proxyChunks.forEach((proxy, key) => {
+      if (!chunks.has(key)) proxy.visible = true;
     });
     lastVisibleCount = visibleCount;
     return visibleCount;
   };
 
+  const updateLandmarkMarkers = (playerX: number, playerZ: number): void => {
+    for (let i = 0; i < landmarkSprites.length; i++) {
+      const item = landmarkSprites[i];
+      const dist = Math.hypot(item.x - playerX, item.z - playerZ);
+      if (dist < 26) {
+        item.sprite.visible = false;
+        continue;
+      }
+      const alpha = Math.min(0.82, (dist - 26) / 28);
+      item.mat.opacity = alpha;
+      const w = Math.max(6.4, Math.min(14.5, dist * 0.095));
+      item.sprite.scale.set(w, w * (84 / 320), 1);
+      item.sprite.visible = true;
+    }
+  };
+
   updateStreaming(0, 27, 3);
+  updateLandmarkMarkers(0, 27);
 
   return {
     root,
@@ -753,6 +949,7 @@ export function buildMegaCity(
     waterPlumes,
     waterRipples,
     updateStreaming,
+    updateLandmarkMarkers,
     dispose: () => {
       root.traverse((obj) => {
         if (obj instanceof THREE.Mesh || obj instanceof THREE.InstancedMesh) {
@@ -762,6 +959,8 @@ export function buildMegaCity(
           }
         }
       });
+      for (const m of localMaterials) m.dispose();
+      for (const t of localTextures) t.dispose();
       hillMat.dispose();
       nsTexMap?.dispose();
       nsTexNorm?.dispose();

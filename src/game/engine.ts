@@ -39,7 +39,13 @@ import {
   PLAYER_APPEARANCE,
 } from './player/character';
 import { PlayerController } from './player/controller';
-import { type GlbCharacterHandle, loadGlbCharacter } from './player/glbCharacter';
+import {
+  ANIME_NPC_PALETTES,
+  type AnimeAssetPack,
+  createAnimeCharacterInstance,
+  type GlbCharacterHandle,
+  loadAnimeAssetPack,
+} from './player/glbCharacter';
 import {
   dampValue,
   findDistrictAt,
@@ -151,12 +157,15 @@ const _targetColor = new THREE.Color();
 const _targetVec = new THREE.Vector3();
 
 interface PedestrianAgent {
+  anchor: THREE.Group;
   rig: HumanoidRig;
+  anime: GlbCharacterHandle | null;
   animator: CharacterAnimator;
   path: ReadonlyArray<{ x: number; z: number }>;
   segIdx: number;
   t: number;
   speed: number;
+  animAccum: number;
 }
 
 function detectSoftwareGl(): boolean {
@@ -282,6 +291,7 @@ export class MegaCityEngine {
   private particles: ParticlePool;
   private playerRoot = new THREE.Group();
   private playerRig: HumanoidRig;
+  private animePack: AnimeAssetPack | null = null;
   private glbPlayer: GlbCharacterHandle | null = null;
   private playerAnim = new CharacterAnimator();
   private controller = new PlayerController();
@@ -477,7 +487,7 @@ export class MegaCityEngine {
     this.mats.glassTowerWarm.emissiveIntensity = 0;
     this.mats.glassTowerBronze.emissiveIntensity = 0;
 
-    // 9. Articulated Player Character (instant procedural fallback + async Mixamo GLB swap)
+    // 9. Articulated Player Character (instant procedural fallback + async CC0 anime swap)
     this.playerRig = buildHumanoidCharacter(this.mats, PLAYER_APPEARANCE);
     this.playerRoot.add(this.playerRig.root);
     this.scene.add(this.playerRoot);
@@ -485,25 +495,49 @@ export class MegaCityEngine {
     this.playerRoot.position.set(this.controller.x, this.controller.y, this.controller.z);
     this.playerRoot.rotation.y = this.controller.yaw;
 
-    void loadGlbCharacter(this.mats)
-      .then((handle) => {
+    // 10. Sidewalk NPC Pedestrians
+    this.spawnPedestrians();
+
+    // Load CC0 VRoid anime cast + retargeted Mixamo locomotion once and apply to player & all NPCs
+    void loadAnimeAssetPack()
+      .then((pack) => {
         if (this.disposed) {
-          handle.dispose();
+          pack.dispose();
           return;
         }
-        this.glbPlayer = handle;
-        this.playerRoot.add(handle.root);
+        this.animePack = pack;
+
+        // Player: handsome anime protagonist (HairSample_Male)
+        const hero = createAnimeCharacterInstance(pack, this.mats, {
+          kind: 'hero',
+          isPlayer: true,
+        });
+        this.glbPlayer = hero;
+        this.playerRoot.add(hero.root);
         this.playerRig.root.visible = false;
+
+        // Replace all city pedestrians with matching diverse anime citizens
+        for (let i = 0; i < this.pedestrians.length; i++) {
+          const p = this.pedestrians[i];
+          const spec = ANIME_NPC_PALETTES[i % ANIME_NPC_PALETTES.length];
+          const npc = createAnimeCharacterInstance(pack, this.mats, {
+            kind: spec.kind,
+            isPlayer: false,
+            tint: spec.tint,
+            initialPhase: (i * 0.29) % 1,
+          });
+          p.anime = npc;
+          p.anchor.add(npc.root);
+          p.rig.root.visible = false;
+        }
+
         if (this.renderer.shadowMap.enabled) {
           this.renderer.shadowMap.needsUpdate = true;
         }
       })
       .catch(() => {
-        // Keep upgraded procedural rig if GLB fails to load
+        // Keep upgraded procedural rigs if anime assets fail to load
       });
-
-    // 10. Sidewalk NPC Pedestrians
-    this.spawnPedestrians();
 
     // 11. Apply quality profile & pre-warm shaders on GPU
     this.applyQualityPreset('auto');
@@ -530,29 +564,34 @@ export class MegaCityEngine {
   }
 
   private spawnPedestrians(): void {
-    const total = 14;
+    const total = 7;
     for (let i = 0; i < total; i++) {
       const preset = NPC_PRESETS[i % NPC_PRESETS.length];
       const path = PEDESTRIAN_PATHS[i % PEDESTRIAN_PATHS.length];
+      const anchor = new THREE.Group();
       const rig = buildHumanoidCharacter(this.mats, preset);
+      anchor.add(rig.root);
       const segIdx = i % path.length;
-      const t = ((i * 0.37) % 1);
+      const t = (i * 0.37) % 1;
       const a = path[segIdx];
       const b = path[(segIdx + 1) % path.length];
-      rig.root.position.set(
+      anchor.position.set(
         a.x + (b.x - a.x) * t,
         WORLD_CONFIG.sidewalkHeight,
         a.z + (b.z - a.z) * t,
       );
-      rig.root.rotation.y = Math.atan2(b.x - a.x, b.z - a.z);
-      this.scene.add(rig.root);
+      anchor.rotation.y = Math.atan2(b.x - a.x, b.z - a.z);
+      this.scene.add(anchor);
       this.pedestrians.push({
+        anchor,
         rig,
+        anime: null,
         animator: new CharacterAnimator(),
         path,
         segIdx,
         t,
         speed: 1.45 + (i % 4) * 0.22,
+        animAccum: 0,
       });
     }
   }
@@ -646,7 +685,7 @@ export class MegaCityEngine {
     this.fog.density = profile.fogDensity;
     this.traffic.setActiveCount(profile.trafficCount);
     for (let i = 0; i < this.pedestrians.length; i++) {
-      this.pedestrians[i].rig.root.visible = i < profile.pedestrianCount;
+      this.pedestrians[i].anchor.visible = i < profile.pedestrianCount;
     }
     this.activeChunks = this.city.updateStreaming(
       this.controller.x,
@@ -1048,6 +1087,11 @@ export class MegaCityEngine {
     this.controller.queueInteract();
   }
 
+  triggerJump(): void {
+    this.audio.unlock();
+    this.controller.queueJump();
+  }
+
   private updateTitleCamera(t: number): void {
     // Postcard elevated sweep showing Master Craftsman, Fountain Plaza, Cafe Verde, Traffic & Skyline
     const sweep = Math.sin(t * 0.16) * 8;
@@ -1057,8 +1101,18 @@ export class MegaCityEngine {
 
   private updatePedestrians(dt: number): void {
     const profile = QUALITY_PROFILES[this.resolvedQuality];
-    for (let i = 0; i < profile.pedestrianCount && i < this.pedestrians.length; i++) {
+    const cx = this.camera.position.x;
+    const cz = this.camera.position.z;
+    const fwdX = -Math.sin(this.controller.camYaw);
+    const fwdZ = -Math.cos(this.controller.camYaw);
+    const isTitle = this.phase === 'title';
+
+    for (let i = 0; i < this.pedestrians.length; i++) {
       const p = this.pedestrians[i];
+      if (i >= profile.pedestrianCount) {
+        p.anchor.visible = false;
+        continue;
+      }
       const a = p.path[p.segIdx];
       const b = p.path[(p.segIdx + 1) % p.path.length];
       const segLen = Math.max(0.1, Math.hypot(b.x - a.x, b.z - a.z));
@@ -1069,13 +1123,33 @@ export class MegaCityEngine {
       }
       const c = p.path[p.segIdx];
       const d = p.path[(p.segIdx + 1) % p.path.length];
-      p.rig.root.position.set(
-        c.x + (d.x - c.x) * p.t,
-        WORLD_CONFIG.sidewalkHeight,
-        c.z + (d.z - c.z) * p.t,
-      );
-      p.rig.root.rotation.y = Math.atan2(d.x - c.x, d.z - c.z);
-      p.animator.update(p.rig, dt, p.speed, false, 0);
+      const nx = c.x + (d.x - c.x) * p.t;
+      const nz = c.z + (d.z - c.z) * p.t;
+      p.anchor.position.set(nx, WORLD_CONFIG.sidewalkHeight, nz);
+      p.anchor.rotation.y = Math.atan2(d.x - c.x, d.z - c.z);
+
+      const dx = nx - cx;
+      const dz = nz - cz;
+      const distSq = dx * dx + dz * dz;
+      const inRange = distSq < 56 * 56;
+      // Fast behind-camera cull during gameplay (keep all visible during title sweep)
+      const inFront = isTitle || distSq < 12 * 12 || dx * fwdX + dz * fwdZ > -2;
+      const shouldShow = inRange && inFront;
+      p.anchor.visible = shouldShow;
+      if (!shouldShow) continue;
+
+      // Throttle distant NPC skeletal updates (~20–30 Hz past 18m) to cut CPU skinning overhead
+      p.animAccum += dt;
+      const minStep = distSq > 18 * 18 ? 0.048 : 0.0;
+      if (p.animAccum >= minStep) {
+        const stepDt = Math.min(0.1, p.animAccum);
+        p.animAccum = 0;
+        if (p.anime) {
+          p.anime.update(stepDt, p.speed, false);
+        } else {
+          p.animator.update(p.rig, stepDt, p.speed, false, 0);
+        }
+      }
     }
   }
 
@@ -1140,8 +1214,8 @@ export class MegaCityEngine {
           if (this.toastTimer === 0) this.toastMessage = null;
         }
 
-        // If player moves while crafting, interrupt cleanly with zero material loss or duplicate reward
-        if (this.isCrafting && this.controller.hasMoveIntent()) {
+        // If player moves or jumps while crafting, interrupt cleanly with zero material loss
+        if (this.isCrafting && (this.controller.hasMoveIntent() || this.controller.hasJumpIntent())) {
           this.cancelCrafting(true);
         }
 
@@ -1199,8 +1273,37 @@ export class MegaCityEngine {
           );
           this.controller.updateCamera(dt, this.camera, false, this.reducedMotion);
 
+          if (this.controller.justJumped) {
+            this.audio.playJump();
+            this.particles.emitBurst(this.controller.x, this.controller.y + 0.08, this.controller.z, 5, {
+              colorHex: 0xddd6c9,
+              speed: 1.4,
+              upBias: 0.7,
+              spread: 0.35,
+              scale: 0.65,
+              life: 0.38,
+            });
+          } else if (this.controller.justLanded) {
+            this.audio.playLand();
+            this.particles.emitBurst(this.controller.x, this.controller.y + 0.06, this.controller.z, 6, {
+              colorHex: 0xd5cebf,
+              speed: 1.6,
+              upBias: 0.45,
+              spread: 0.42,
+              scale: 0.7,
+              life: 0.42,
+            });
+          }
+
           const animEv = this.glbPlayer
-            ? this.glbPlayer.update(dt, this.controller.speed, this.controller.running)
+            ? this.glbPlayer.update(
+                dt,
+                this.controller.speed,
+                this.controller.running,
+                undefined,
+                !this.controller.grounded,
+                this.controller.airHeight,
+              )
             : this.playerAnim.update(
                 this.playerRig,
                 dt,
@@ -1210,7 +1313,9 @@ export class MegaCityEngine {
                 undefined,
                 this.controller.forwardAccel,
               );
-          if (animEv.stepHit) this.audio.playFootstep(this.controller.running);
+          if (animEv.stepHit && this.controller.grounded) {
+            this.audio.playFootstep(this.controller.running);
+          }
         }
 
         this.traffic.update(dt);
@@ -1253,20 +1358,24 @@ export class MegaCityEngine {
         }
         if (
           this.renderer.shadowMap.enabled &&
-          (shadowMoved || !this.lightingSettled || this.shadowFrameCounter % 3 === 0)
+          (shadowMoved ||
+            !this.lightingSettled ||
+            (this.controller.speed > 0.25 && this.shadowFrameCounter % 6 === 0) ||
+            this.shadowFrameCounter % 18 === 0)
         ) {
           this.lastShadowX = snapX;
           this.lastShadowZ = snapZ;
           this.renderer.shadowMap.needsUpdate = true;
         }
 
-        // Update chunk streaming around player
+        // Update chunk streaming & distant landmark locator tags around player
         const profile = QUALITY_PROFILES[this.resolvedQuality];
         this.activeChunks = this.city.updateStreaming(
           this.controller.x,
           this.controller.z,
           profile.chunkRadius,
         );
+        this.city.updateLandmarkMarkers(this.controller.x, this.controller.z);
 
         // Animate fountain ripples, overflow waterfall curtain, and aerated plume
         this.updateFountainEffects(dt);
@@ -1294,13 +1403,13 @@ export class MegaCityEngine {
           this.onInteractLandmark(near.landmark);
         }
 
-        // Adaptive DPR guard: step pixel ratio down to 1 if sustained frame time exceeds ~28 FPS
+        // Adaptive DPR guard: step pixel ratio down to 1 swiftly if sustained frame time lags
         if (!this.isSoftwareGl && !this.dprThrottled && this.renderer.getPixelRatio() > 1) {
           const clampedMs = Math.min(100, Math.max(1, rawDt * 1000));
-          this.smoothedFrameMs = this.smoothedFrameMs * 0.95 + clampedMs * 0.05;
-          if (this.smoothedFrameMs > 36) {
+          this.smoothedFrameMs = this.smoothedFrameMs * 0.94 + clampedMs * 0.06;
+          if (this.smoothedFrameMs > 28) {
             this.slowFrameDuration += dt;
-            if (this.slowFrameDuration >= 2.0) {
+            if (this.slowFrameDuration >= 1.4) {
               this.dprThrottled = true;
               this.handleResize();
             }
@@ -1387,7 +1496,11 @@ export class MegaCityEngine {
     this.particles.dispose();
     this.glbPlayer?.dispose();
     this.playerRig.dispose();
-    for (const p of this.pedestrians) p.rig.dispose();
+    for (const p of this.pedestrians) {
+      p.anime?.dispose();
+      p.rig.dispose();
+    }
+    this.animePack?.dispose();
     this.mats.dispose();
     this.textures.dispose();
     this.envRT.dispose();

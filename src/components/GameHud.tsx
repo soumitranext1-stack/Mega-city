@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react';
 import {
+  ArrowUp,
   Compass,
   Hand,
   Moon,
@@ -25,6 +26,7 @@ interface GameHudProps {
   onToggleMute: () => void;
   onCycleTime: () => void;
   onInteract: () => void;
+  onJump: () => void;
   onVirtualMove: (x: number, y: number) => void;
   onVirtualRun: (run: boolean) => void;
   onTouchLook: (dx: number, dy: number) => void;
@@ -163,6 +165,7 @@ export function GameHud({
   onToggleMute,
   onCycleTime,
   onInteract,
+  onJump,
   onVirtualMove,
   onVirtualRun,
   onTouchLook,
@@ -458,10 +461,36 @@ export function GameHud({
               textShadow: '0 1px 2px rgba(0,0,0,0.65)',
             }}
           >
-            WASD Move · Shift Run · Drag Look · T Lighting · E Inspect · Esc Pause
+            WASD Move · Shift Run · Space Jump · Drag Look · T Lighting · E Inspect · Esc Pause
           </div>
         )}
       </div>
+
+      {/* Desktop compact Jump button (bottom-right) */}
+      {!showTouchControls && (
+        <button
+          type="button"
+          tabIndex={-1}
+          onClick={(e) => {
+            e.currentTarget.blur();
+            onJump();
+          }}
+          aria-label="Jump (Space)"
+          data-testid="jump-button"
+          className="fixed bottom-5 right-5 z-20 pointer-events-auto flex items-center gap-2 px-3.5 py-2 text-xs font-semibold uppercase tracking-wider text-[#F6F3ED] hover:bg-white/15 active:scale-95 cursor-pointer transition-all"
+          style={{
+            backgroundColor: 'rgba(16, 24, 36, 0.84)',
+            border: '1px solid rgba(255,255,255,0.22)',
+            borderRadius: '6px',
+          }}
+        >
+          <ArrowUp className="w-4 h-4 text-[#FFD166]" aria-hidden="true" />
+          <span>Jump</span>
+          <span className="font-mono-num text-[10px] text-[#B7C2D0] pl-1 border-l border-white/15">
+            Space
+          </span>
+        </button>
+      )}
 
       {/* Landscape Mobile Controls */}
       {showTouchControls && (
@@ -524,35 +553,55 @@ export function GameHud({
             aria-label="Camera look area"
           />
 
-          <div className="fixed bottom-7 right-6 z-20 flex items-end gap-3 pointer-events-auto">
+          <div className="fixed bottom-7 right-6 z-20 flex flex-col items-end gap-2.5 pointer-events-auto">
             <button
               type="button"
-              onPointerDown={() => onVirtualRun(true)}
-              onPointerUp={() => onVirtualRun(false)}
-              onPointerLeave={() => onVirtualRun(false)}
-              className="w-12 h-12 flex items-center justify-center text-[11px] font-semibold uppercase text-[#F4F1EA] touch-none"
+              onPointerDown={(e) => {
+                e.preventDefault();
+                onJump();
+              }}
+              aria-label="Jump"
+              data-testid="jump-button-touch"
+              className="w-15 h-15 flex flex-col items-center justify-center text-[10px] font-bold uppercase text-[#F6F3ED] active:scale-95 transition-transform touch-none"
               style={{
-                backgroundColor: 'rgba(16,24,36,0.72)',
-                border: '1px solid rgba(255,255,255,0.28)',
+                backgroundColor: 'rgba(16,24,36,0.8)',
+                border: '1.5px solid rgba(255,209,102,0.55)',
                 borderRadius: '9999px',
               }}
             >
-              Run
+              <ArrowUp className="w-5 h-5 text-[#FFD166] -mb-0.5" aria-hidden="true" />
+              <span>Jump</span>
             </button>
-            <button
-              type="button"
-              onClick={onInteract}
-              disabled={!hud.nearbyLandmark}
-              aria-label={hud.nearbyLandmark ? `Interact with ${hud.nearbyLandmark.name}` : 'Interact'}
-              className="w-14 h-14 flex items-center justify-center text-white disabled:opacity-35 transition-opacity"
-              style={{
-                backgroundColor: hud.nearbyLandmark ? '#C9742A' : 'rgba(16,24,36,0.68)',
-                border: '1.5px solid rgba(255,255,255,0.34)',
-                borderRadius: '9999px',
-              }}
-            >
-              <Hand className="w-6 h-6" />
-            </button>
+            <div className="flex items-end gap-3">
+              <button
+                type="button"
+                onPointerDown={() => onVirtualRun(true)}
+                onPointerUp={() => onVirtualRun(false)}
+                onPointerLeave={() => onVirtualRun(false)}
+                className="w-12 h-12 flex items-center justify-center text-[11px] font-semibold uppercase text-[#F4F1EA] touch-none"
+                style={{
+                  backgroundColor: 'rgba(16,24,36,0.72)',
+                  border: '1px solid rgba(255,255,255,0.28)',
+                  borderRadius: '9999px',
+                }}
+              >
+                Run
+              </button>
+              <button
+                type="button"
+                onClick={onInteract}
+                disabled={!hud.nearbyLandmark}
+                aria-label={hud.nearbyLandmark ? `Interact with ${hud.nearbyLandmark.name}` : 'Interact'}
+                className="w-14 h-14 flex items-center justify-center text-white disabled:opacity-35 transition-opacity"
+                style={{
+                  backgroundColor: hud.nearbyLandmark ? '#C9742A' : 'rgba(16,24,36,0.68)',
+                  border: '1.5px solid rgba(255,255,255,0.34)',
+                  borderRadius: '9999px',
+                }}
+              >
+                <Hand className="w-6 h-6" />
+              </button>
+            </div>
           </div>
         </>
       )}
