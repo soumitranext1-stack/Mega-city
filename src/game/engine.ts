@@ -583,6 +583,13 @@ export class MegaCityEngine {
       }
     });
 
+    void this.city.foliageBank.loadPhotorealAssets(this.renderer, maxAniso).then(() => {
+      if (this.disposed) return;
+      if (this.renderer.shadowMap.enabled) {
+        this.renderer.shadowMap.needsUpdate = true;
+      }
+    });
+
     // 11. Apply quality profile & pre-warm shaders on GPU
     this.applyQualityPreset('auto');
     if (!this.isSoftwareGl) {

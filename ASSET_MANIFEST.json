@@ -70,10 +70,10 @@
       {
         "id": "road_infrastructure_and_trees",
         "category": "environment",
-        "status": "procedural_instanced_lod",
-        "module": "src/game/world/cityBuilder.ts",
+        "status": "recursive_branching_lod_with_real_textures",
+        "module": "src/game/world/foliage.ts",
         "plannedProductionAsset": "assets/models/environment/street_infra.glb",
-        "notes": "InstancedMesh bollards, lane dashes, zebra crosswalks, stop bars, directional arrows, tactile yellow curb ramps, traffic light gantries, street/STOP signs, fluted LED streetlights, and branching THREE.LOD deciduous trees."
+        "notes": "InstancedMesh bollards, lane dashes, zebra crosswalks, stop bars, directional arrows, tactile yellow curb ramps, traffic light gantries, street/STOP signs, fluted LED streetlights, and recursive tapered 3D THREE.LOD trees (sakura/oak/golden) with 1K PBR bark maps (Poly Haven/TextureCan), photographic alpha-cutout branch sprays, offscreen-baked 3D billboard impostors, and instanced notched falling sakura petals."
       },
       {
         "id": "city_vehicles",

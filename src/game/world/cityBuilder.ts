@@ -34,8 +34,10 @@ import {
 import { type ExternalAssetPack, instantiateProp, type PropPlacement } from './externalAssets';
 import {
   buildRealisticTree,
+  buildTreeProxy,
   createFoliageAssetBank,
   FallingPetalsSystem,
+  type FoliageAssetBank,
   type TreeSpecies,
 } from './foliage';
 
@@ -45,6 +47,7 @@ export interface CityWorld {
   waterPlumes: THREE.Object3D[];
   waterRipples: THREE.Mesh[];
   petals: FallingPetalsSystem;
+  foliageBank: FoliageAssetBank;
   populateExternalProps: (pack: ExternalAssetPack) => void;
   updateStreaming: (playerX: number, playerZ: number, radius: number) => number;
   updateLandmarkMarkers: (playerX: number, playerZ: number) => void;
@@ -809,49 +812,57 @@ export function buildMegaCity(
   const foliageBank = createFoliageAssetBank(maxAnisotropy);
   const petalSources: Array<{ x: number; z: number; species: TreeSpecies }> = [];
 
+  const soilCollarGeo = new THREE.CylinderGeometry(0.86, 0.98, 0.12, 10);
   const placeTree = (x: number, y: number, z: number, scale: number, species: TreeSpecies, seed: number) => {
-    const tree = buildRealisticTree(mats, foliageBank, species, scale, seed);
-    addStatic(tree, x, y, z, (seed * 1.37) % (Math.PI * 2));
+    const rotY = (seed * 1.37) % (Math.PI * 2);
+    const tree = buildRealisticTree(foliageBank, species, scale, seed);
+    tree.traverse((child) => {
+      if (child instanceof THREE.Mesh) child.userData.sharedTreeGeo = true;
+    });
+    const soil = new THREE.Mesh(soilCollarGeo, mats.dirtSoil);
+    soil.position.y = 0.06;
+    soil.receiveShadow = true;
+    soil.userData.sharedTreeGeo = true;
+    tree.add(soil);
+    addStatic(tree, x, y, z, rotY);
     petalSources.push({ x, z, species });
-    // Ultra-lightweight still-image cross-billboard inside proxyChunk so trees NEVER vanish when chunk streams out!
-    const farProxy = new THREE.Group();
-    const b1 = new THREE.Mesh(foliageBank.billboardGeo, foliageBank.billboardMat[species]);
-    const b2 = new THREE.Mesh(foliageBank.billboardGeo, foliageBank.billboardMat[species]);
-    b2.rotation.y = Math.PI * 0.5;
-    farProxy.add(b1, b2);
-    farProxy.scale.setScalar(scale);
+    // Ultra-lightweight 4-tri real-snapshot cross-billboard inside proxyChunk so distant trees blend seamlessly!
+    const farProxy = buildTreeProxy(foliageBank, species, scale, seed);
+    farProxy.traverse((child) => {
+      if (child instanceof THREE.Mesh) child.userData.sharedTreeGeo = true;
+    });
     farProxy.position.set(x, y, z);
-    farProxy.rotation.y = (seed * 1.37) % (Math.PI * 2);
+    farProxy.rotation.y = rotY;
     getProxyChunk(x, z).add(farProxy);
   };
 
   // Hero Sakura & Lush Oak groves around Founder's Plaza, Cafe Verde & Workshop
   const heroTreeList: Array<[number, number, number, TreeSpecies]> = [
     // Iconic Cherry Blossom ring framing Founder's Fountain & spawn promenade
-    [-11.5, 22, 1.08, 'sakura'],
-    [11.5, 22, 1.12, 'sakura'],
-    [-13.5, 6, 1.04, 'sakura'],
-    [13.5, 6, 1.06, 'sakura'],
-    [-11, -18, 1.15, 'sakura'],
-    [11, -18, 1.08, 'sakura'],
-    [-22, -26, 1.16, 'sakura'],
-    [22, -26, 1.18, 'sakura'],
+    [-11.8, 22, 1.12, 'sakura'],
+    [11.8, 22, 1.16, 'sakura'],
+    [-14.2, 6, 1.12, 'sakura'],
+    [14.2, 6, 1.14, 'sakura'],
+    [-11.5, -18, 1.24, 'sakura'],
+    [11.5, -18, 1.18, 'sakura'],
+    [-22.5, -26, 1.22, 'sakura'],
+    [22.5, -26, 1.26, 'sakura'],
     // Lush Oak & Golden accents filling Civic Plaza lawns
-    [22, -16, 1.08, 'oak'],
-    [18, 22, 1.2, 'oak'],
-    [14, 30, 0.98, 'golden'],
-    [-16, 32, 1.06, 'oak'],
-    [42, -32, 1.1, 'oak'],
-    [42, 32, 1.02, 'sakura'],
-    [-42, -30, 1.08, 'golden'],
-    [-42, 32, 1.05, 'sakura'],
+    [22.5, -16, 1.12, 'oak'],
+    [18.5, 22, 1.22, 'oak'],
+    [14.5, 30, 1.08, 'golden'],
+    [-16.5, 32, 1.1, 'oak'],
+    [42, -32, 1.15, 'oak'],
+    [42, 32, 1.12, 'sakura'],
+    [-42, -30, 1.14, 'golden'],
+    [-42, 32, 1.12, 'sakura'],
     // Sakura Avenue lining mid-ring intersections
-    [68, 60, 1.14, 'oak'],
-    [68, -60, 1.12, 'sakura'],
-    [-14, -68, 1.15, 'sakura'],
-    [14, -68, 1.08, 'sakura'],
-    [28, 64, 1.08, 'oak'],
-    [-28, 64, 1.04, 'sakura'],
+    [68, 60, 1.18, 'oak'],
+    [68, -60, 1.18, 'sakura'],
+    [-14, -68, 1.2, 'sakura'],
+    [14, -68, 1.14, 'sakura'],
+    [28, 64, 1.12, 'oak'],
+    [-28, 64, 1.1, 'sakura'],
   ];
   for (let i = 0; i < heroTreeList.length; i++) {
     const [tx, tz, sc, sp] = heroTreeList[i];
@@ -1230,18 +1241,20 @@ export function buildMegaCity(
     waterPlumes,
     waterRipples,
     petals,
+    foliageBank,
     populateExternalProps,
     updateStreaming,
     updateLandmarkMarkers,
     dispose: () => {
       root.traverse((obj) => {
         if (obj instanceof THREE.Mesh || obj instanceof THREE.InstancedMesh) {
-          obj.geometry.dispose();
+          if (!obj.userData.sharedTreeGeo) obj.geometry.dispose();
           if (obj.userData.isWaterRipple && obj.material instanceof THREE.Material) {
             obj.material.dispose();
           }
         }
       });
+      soilCollarGeo.dispose();
       petals.dispose();
       foliageBank.dispose();
       for (const m of localMaterials) m.dispose();
