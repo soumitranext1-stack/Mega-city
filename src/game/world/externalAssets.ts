@@ -316,26 +316,6 @@ export async function applyRealPbrTextures(
       mats.grass.color.setHex(0xb8c89e);
       mats.grass.needsUpdate = true;
     })(),
-
-    // Real tree bark PBR texture (bark_brown_02)
-    (async () => {
-      const [diff, nor, rough] = await Promise.all([
-        loadTex('bark_brown_02/diff.jpg', true, 1, 2.5),
-        loadTex('bark_brown_02/nor.jpg', false, 1, 2.5),
-        loadTex('bark_brown_02/rough.jpg', false, 1, 2.5),
-      ]);
-      if (diff) mats.treeBark.map = diff;
-      if (nor) {
-        mats.treeBark.normalMap = nor;
-        mats.treeBark.normalScale.set(1.3, 1.3);
-      }
-      if (rough) {
-        mats.treeBark.roughnessMap = rough;
-        mats.treeBark.roughness = 0.95;
-      }
-      mats.treeBark.color.setHex(0xd8c8b6);
-      mats.treeBark.needsUpdate = true;
-    })(),
   ];
 
   await Promise.all(jobs);
