@@ -1,12 +1,15 @@
 import { type QualityPreset, type ResolvedQuality } from '../game/config';
+import { type TimeOfDay } from '../game/economy';
 
 interface PauseModalProps {
   qualityPreset: QualityPreset;
   resolvedQuality: ResolvedQuality;
+  timeOfDay: TimeOfDay;
   muted: boolean;
   showTouchControls: boolean;
   onResume: () => void;
   onChangeQuality: (preset: QualityPreset) => void;
+  onCycleTime: () => void;
   onToggleMute: () => void;
   onToggleTouchControls: () => void;
   onResetPosition: () => void;
@@ -24,10 +27,12 @@ const PRESETS: Array<{ id: QualityPreset; label: string }> = [
 export function PauseModal({
   qualityPreset,
   resolvedQuality,
+  timeOfDay,
   muted,
   showTouchControls,
   onResume,
   onChangeQuality,
+  onCycleTime,
   onToggleMute,
   onToggleTouchControls,
   onResetPosition,
@@ -82,22 +87,30 @@ export function PauseModal({
             </div>
           </div>
 
-          <div className="grid grid-cols-2 gap-2.5">
+          <div className="grid grid-cols-3 gap-2">
+            <button
+              type="button"
+              onClick={onCycleTime}
+              className="py-2.5 px-2 text-xs font-medium bg-white/8 hover:bg-white/14 text-[#FFD166] cursor-pointer transition-colors capitalize"
+              style={{ borderRadius: '4px' }}
+            >
+              Light: {timeOfDay}
+            </button>
             <button
               type="button"
               onClick={onToggleMute}
-              className="py-2.5 px-3 text-xs font-medium bg-white/8 hover:bg-white/14 text-[#F4F1EA] cursor-pointer transition-colors"
+              className="py-2.5 px-2 text-xs font-medium bg-white/8 hover:bg-white/14 text-[#F4F1EA] cursor-pointer transition-colors"
               style={{ borderRadius: '4px' }}
             >
-              Audio: {muted ? 'Muted' : 'On'}
+              Audio: {muted ? 'Off' : 'On'}
             </button>
             <button
               type="button"
               onClick={onToggleTouchControls}
-              className="py-2.5 px-3 text-xs font-medium bg-white/8 hover:bg-white/14 text-[#F4F1EA] cursor-pointer transition-colors"
+              className="py-2.5 px-2 text-xs font-medium bg-white/8 hover:bg-white/14 text-[#F4F1EA] cursor-pointer transition-colors"
               style={{ borderRadius: '4px' }}
             >
-              Touch Pad: {showTouchControls ? 'On' : 'Auto'}
+              Pad: {showTouchControls ? 'On' : 'Auto'}
             </button>
           </div>
         </div>

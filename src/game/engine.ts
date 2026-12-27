@@ -11,16 +11,26 @@ import {
   WORLD_CONFIG,
 } from './config';
 import {
-  canCraftStool,
-  completeCraftStool,
+  canCraftProduct,
+  completeCraftProduct,
   type CraftState,
   createInitialCraftState,
   ECONOMY_CONFIG,
+  fulfillContract,
   gatherOak,
+  gatherSteel,
+  getCraftDuration,
   parseCraftState,
-  sellStool,
+  type ProductId,
+  PRODUCTS,
+  purchaseUpgrade,
+  sellProduct,
+  type TimeOfDay,
+  type UpgradeId,
+  UPGRADES,
 } from './economy';
 import { createCityMaterials, type CityMaterials } from './materials';
+import { ParticlePool } from './particles';
 import { CharacterAnimator } from './player/animations';
 import {
   buildHumanoidCharacter,
@@ -30,6 +40,7 @@ import {
 } from './player/character';
 import { PlayerController } from './player/controller';
 import {
+  dampValue,
   findDistrictAt,
   findNearestLandmark,
   resolveQualityPreset,
@@ -60,9 +71,83 @@ export interface HudSnapshot {
   webglLost: boolean;
   craftState: CraftState;
   isCrafting: boolean;
+  craftingProductId: ProductId;
   craftProgress: number;
+  timeOfDay: TimeOfDay;
   toastMessage: string | null;
 }
+
+interface TimeOfDayPalette {
+  skyTop: number;
+  skyHorizon: number;
+  sunColor: number;
+  sunIntensity: number;
+  sunOffset: [number, number, number];
+  hemiSky: number;
+  hemiGround: number;
+  hemiIntensity: number;
+  rimColor: number;
+  rimIntensity: number;
+  lampGlow: number;
+  headlightGlow: number;
+  windowGlow: number;
+  envIntensity: number;
+}
+
+const TIME_PALETTES: Record<TimeOfDay, TimeOfDayPalette> = {
+  morning: {
+    skyTop: WORLD_CONFIG.skyZenithHex,
+    skyHorizon: WORLD_CONFIG.skyHorizonHex,
+    sunColor: WORLD_CONFIG.sunColorHex,
+    sunIntensity: 1.92,
+    sunOffset: [42, 74, 48],
+    hemiSky: WORLD_CONFIG.hemiSkyHex,
+    hemiGround: WORLD_CONFIG.hemiGroundHex,
+    hemiIntensity: 0.62,
+    rimColor: 0xb7d4f0,
+    rimIntensity: 0.48,
+    lampGlow: 0.95,
+    headlightGlow: 1.0,
+    windowGlow: 0.0,
+    envIntensity: 1.0,
+  },
+  golden: {
+    skyTop: 0x2f5f99,
+    skyHorizon: 0xf2b87c,
+    sunColor: 0xffb969,
+    sunIntensity: 2.25,
+    sunOffset: [78, 26, 22],
+    hemiSky: 0x8ea9cc,
+    hemiGround: 0x8f6642,
+    hemiIntensity: 0.5,
+    rimColor: 0xffc68f,
+    rimIntensity: 0.4,
+    lampGlow: 2.1,
+    headlightGlow: 2.2,
+    windowGlow: 0.18,
+    envIntensity: 0.72,
+  },
+  dusk: {
+    skyTop: 0x0e192f,
+    skyHorizon: 0x354363,
+    sunColor: 0xa4b8db,
+    sunIntensity: 0.42,
+    sunOffset: [-68, 24, -32],
+    hemiSky: 0x283a61,
+    hemiGround: 0x20222b,
+    hemiIntensity: 0.34,
+    rimColor: 0x5c80b8,
+    rimIntensity: 0.48,
+    lampGlow: 4.5,
+    headlightGlow: 4.2,
+    windowGlow: 0.62,
+    envIntensity: 0.34,
+  },
+};
+
+const TIME_ORDER: readonly TimeOfDay[] = ['morning', 'golden', 'dusk'];
+const _targetColor = new THREE.Color();
+const _targetVec = new THREE.Vector3();
 
 interface PedestrianAgent {
   rig: HumanoidRig;
@@ -89,7 +174,15 @@ function detectSoftwareGl(): boolean {
 }
 
 /** Creates a procedural Rayleigh/Mie daylight sky dome with soft drifting clouds. */
-function createSkyDome(): { mesh: THREE.Mesh; uniforms: { uTime: { value: number } } } {
+function createSkyDome(): {
+  mesh: THREE.Mesh;
+  uniforms: {
+    uTopColor: { value: THREE.Color };
+    uHorizonColor: { value: THREE.Color };
+    uSunDir: { value: THREE.Vector3 };
+    uTime: { value: number };
+  };
+} {
   const geo = new THREE.SphereGeometry(420, 28, 18);
   const uniforms = {
     uTopColor: { value: new THREE.Color(WORLD_CONFIG.skyZenithHex) },
@@ -178,11 +271,14 @@ export class MegaCityEngine {
   private scene: THREE.Scene;
   private camera: THREE.PerspectiveCamera;
   private sunLight: THREE.DirectionalLight;
+  private hemiLight: THREE.HemisphereLight;
+  private rimLight: THREE.DirectionalLight;
   private fog: THREE.FogExp2;
   private textures: ProceduralTextureSet;
   private mats: CityMaterials;
   private city: CityWorld;
   private traffic: TrafficSystem;
+  private particles: ParticlePool;
   private playerRig: HumanoidRig;
   private playerAnim = new CharacterAnimator();
   private controller = new PlayerController();
@@ -190,8 +286,14 @@ export class MegaCityEngine {
   private audio = new ProceduralAudio();
   private envRT: THREE.WebGLRenderTarget;
   private skyDome: THREE.Mesh;
-  private skyUniforms: { uTime: { value: number } };
+  private skyUniforms: {
+    uTopColor: { value: THREE.Color };
+    uHorizonColor: { value: THREE.Color };
+    uSunDir: { value: THREE.Vector3 };
+    uTime: { value: number };
+  };
   private beaconRing: THREE.Mesh;
+  private contractBeacon: THREE.Mesh;
 
   private phase: GamePhase = 'title';
   private qualityPreset: QualityPreset = 'auto';
@@ -204,7 +306,10 @@ export class MegaCityEngine {
 
   private craftState: CraftState;
   private isCrafting = false;
+  private craftingProductId: ProductId = 'stool';
   private craftElapsed = 0;
+  private timeOfDay: TimeOfDay = 'morning';
+  private mistTimer = 0;
   private toastMessage: string | null = null;
   private toastTimer = 0;
 
@@ -287,13 +392,13 @@ export class MegaCityEngine {
     this.renderer.setSize(w, h, false);
 
     // 4. Warm/Cool Daylight Lighting Rig (Key sun + Hemisphere + Cool Sky Rim Fill)
-    const hemi = new THREE.HemisphereLight(
+    this.hemiLight = new THREE.HemisphereLight(
       WORLD_CONFIG.hemiSkyHex,
       WORLD_CONFIG.hemiGroundHex,
       0.62,
     );
-    hemi.position.set(0, 120, 0);
-    this.scene.add(hemi);
+    this.hemiLight.position.set(0, 120, 0);
+    this.scene.add(this.hemiLight);
 
     this.sunLight = new THREE.DirectionalLight(WORLD_CONFIG.sunColorHex, 1.92);
     this.sunLight.position.set(58, 88, 64);
@@ -303,9 +408,9 @@ export class MegaCityEngine {
     this.scene.add(this.sunLight);
     this.scene.add(this.sunLight.target);
 
-    const rimFill = new THREE.DirectionalLight(0xb7d4f0, 0.48);
-    rimFill.position.set(-62, 46, -54);
-    this.scene.add(rimFill);
+    this.rimLight = new THREE.DirectionalLight(0xb7d4f0, 0.48);
+    this.rimLight.position.set(-62, 46, -54);
+    this.scene.add(this.rimLight);
 
     // 5. Procedural PBR textures & shared materials
     const maxAniso = this.isSoftwareGl
@@ -318,11 +423,14 @@ export class MegaCityEngine {
     this.city = buildMegaCity(this.mats, maxAniso);
     this.scene.add(this.city.root);
 
-    // 7. Traffic Pool
+    // 7. Traffic Pool & Zero-GC Particle Pool
     this.traffic = new TrafficSystem(this.mats, 14);
     this.scene.add(this.traffic.group);
 
-    // 8. Grounded Landmark Beacon Ring (guides eye to nearest interactable hub)
+    this.particles = new ParticlePool(96);
+    this.scene.add(this.particles.mesh);
+
+    // 8. Grounded Landmark Beacon Ring & Rotating Active Contract Diamond
     const ringGeo = new THREE.RingGeometry(1.05, 1.32, 32);
     ringGeo.rotateX(-Math.PI * 0.5);
     const ringMat = new THREE.MeshBasicMaterial({
@@ -335,6 +443,27 @@ export class MegaCityEngine {
     this.beaconRing = new THREE.Mesh(ringGeo, ringMat);
     this.beaconRing.position.set(LANDMARKS[0].x, WORLD_CONFIG.sidewalkHeight + 0.03, LANDMARKS[0].z);
     this.scene.add(this.beaconRing);
+
+    const diamondGeo = new THREE.OctahedronGeometry(0.85, 0);
+    const diamondMat = new THREE.MeshStandardMaterial({
+      color: 0xf4c462,
+      emissive: 0xc9821d,
+      emissiveIntensity: 0.75,
+      roughness: 0.25,
+      metalness: 0.65,
+    });
+    this.contractBeacon = new THREE.Mesh(diamondGeo, diamondMat);
+    this.scene.add(this.contractBeacon);
+    this.syncContractBeaconPosition(0);
+
+    // Prepare tower materials for subtle dusk window glow
+    const warmWindowTint = new THREE.Color(0xffdfa6);
+    this.mats.glassTowerCool.emissive.copy(warmWindowTint);
+    this.mats.glassTowerWarm.emissive.copy(warmWindowTint);
+    this.mats.glassTowerBronze.emissive.copy(warmWindowTint);
+    this.mats.glassTowerCool.emissiveIntensity = 0;
+    this.mats.glassTowerWarm.emissiveIntensity = 0;
+    this.mats.glassTowerBronze.emissiveIntensity = 0;
 
     // 9. Articulated Player Character
     this.playerRig = buildHumanoidCharacter(this.mats, PLAYER_APPEARANCE);
@@ -538,6 +667,75 @@ export class MegaCityEngine {
     this.toastTimer = duration;
   }
 
+  private syncContractBeaconPosition(t: number): void {
+    const targetLm = LANDMARKS.find((l) => l.id === this.craftState.activeContract.landmarkId);
+    if (!targetLm) {
+      this.contractBeacon.visible = false;
+      return;
+    }
+    this.contractBeacon.visible = true;
+    this.contractBeacon.position.set(
+      targetLm.x,
+      7.4 + Math.sin(t * 2.4) * 0.55,
+      targetLm.z,
+    );
+    this.contractBeacon.rotation.y = t * 1.4;
+  }
+
+  private applyTimeOfDayLighting(dt: number, snap = false): void {
+    const p = TIME_PALETTES[this.timeOfDay];
+    const lambda = snap ? 100 : 7.5;
+    const k = snap ? 1 : 1 - Math.exp(-lambda * dt);
+
+    _targetColor.setHex(p.skyTop);
+    this.skyUniforms.uTopColor.value.lerp(_targetColor, k);
+
+    _targetColor.setHex(p.skyHorizon);
+    this.skyUniforms.uHorizonColor.value.lerp(_targetColor, k);
+    (this.scene.background as THREE.Color).lerp(_targetColor, k);
+    this.fog.color.lerp(_targetColor, k);
+
+    _targetVec.set(p.sunOffset[0], p.sunOffset[1], p.sunOffset[2]).normalize();
+    this.skyUniforms.uSunDir.value.lerp(_targetVec, k).normalize();
+
+    _targetColor.setHex(p.sunColor);
+    this.sunLight.color.lerp(_targetColor, k);
+    this.sunLight.intensity = dampValue(this.sunLight.intensity, p.sunIntensity, lambda, dt);
+
+    _targetColor.setHex(p.hemiSky);
+    this.hemiLight.color.lerp(_targetColor, k);
+    _targetColor.setHex(p.hemiGround);
+    this.hemiLight.groundColor.lerp(_targetColor, k);
+    this.hemiLight.intensity = dampValue(this.hemiLight.intensity, p.hemiIntensity, lambda, dt);
+
+    _targetColor.setHex(p.rimColor);
+    this.rimLight.color.lerp(_targetColor, k);
+    this.rimLight.intensity = dampValue(this.rimLight.intensity, p.rimIntensity, lambda, dt);
+
+    this.scene.environmentIntensity = dampValue(this.scene.environmentIntensity, p.envIntensity, lambda, dt);
+
+    this.mats.lampGlow.emissiveIntensity = dampValue(this.mats.lampGlow.emissiveIntensity, p.lampGlow, lambda, dt);
+    this.mats.headlightGlow.emissiveIntensity = dampValue(this.mats.headlightGlow.emissiveIntensity, p.headlightGlow, lambda, dt);
+    this.mats.glassTowerCool.emissiveIntensity = dampValue(this.mats.glassTowerCool.emissiveIntensity, p.windowGlow, lambda, dt);
+    this.mats.glassTowerWarm.emissiveIntensity = dampValue(this.mats.glassTowerWarm.emissiveIntensity, p.windowGlow, lambda, dt);
+    this.mats.glassTowerBronze.emissiveIntensity = dampValue(this.mats.glassTowerBronze.emissiveIntensity, p.windowGlow, lambda, dt);
+  }
+
+  cycleTimeOfDay(): TimeOfDay {
+    this.audio.unlock();
+    this.audio.playClick();
+    const idx = TIME_ORDER.indexOf(this.timeOfDay);
+    this.timeOfDay = TIME_ORDER[(idx + 1) % TIME_ORDER.length];
+    const labels: Record<TimeOfDay, string> = {
+      morning: 'Morning Daylight',
+      golden: 'Golden Hour',
+      dusk: 'City Dusk',
+    };
+    this.showToast(`Lighting: ${labels[this.timeOfDay]}`, 1.8);
+    this.emitHud();
+    return this.timeOfDay;
+  }
+
   gatherOakAction(sourceLabel: string): void {
     this.audio.unlock();
     const res = gatherOak(this.craftState, sourceLabel);
@@ -550,29 +748,64 @@ export class MegaCityEngine {
     this.saveCraftState();
     this.playerAnim.triggerInteract();
     this.audio.playWoodPickup();
+    this.particles.emitBurst(this.controller.x, this.controller.y + 1.1, this.controller.z, 8, {
+      colorHex: 0xc29258,
+      speed: 1.8,
+      upBias: 2.0,
+      scale: 0.9,
+    });
     this.showToast(`+${ECONOMY_CONFIG.oakBundleQty} Oak Planks loaded.`);
     this.emitHud();
   }
 
-  startCraftStoolAction(): boolean {
+  gatherSteelAction(sourceLabel: string): void {
+    this.audio.unlock();
+    const res = gatherSteel(this.craftState, sourceLabel);
+    if (!res.changed) {
+      this.showToast(res.reason ?? 'Cannot buy steel right now.');
+      this.emitHud();
+      return;
+    }
+    this.craftState = res.state;
+    this.saveCraftState();
+    this.playerAnim.triggerInteract();
+    this.audio.playWoodPickup();
+    this.particles.emitBurst(this.controller.x, this.controller.y + 1.1, this.controller.z, 9, {
+      colorHex: 0xbac7d4,
+      speed: 2.1,
+      upBias: 2.3,
+      scale: 0.85,
+    });
+    this.showToast(`+${ECONOMY_CONFIG.steelBundleQty} Steel Bracket (-$${ECONOMY_CONFIG.steelBundleCost}).`);
+    this.emitHud();
+  }
+
+  startCraftProductAction(productId: ProductId): boolean {
     this.audio.unlock();
     if (this.isCrafting) return false;
-    const check = canCraftStool(this.craftState);
+    const check = canCraftProduct(this.craftState, productId);
     if (!check.ok) {
       this.showToast(check.reason ?? 'Cannot craft right now.');
       this.emitHud();
       return false;
     }
     this.isCrafting = true;
+    this.craftingProductId = productId;
     this.craftElapsed = 0;
     this.playerAnim.resetWorkCycle();
     this.controller.clearHeldInputs();
-    // Face workbench smoothly (-X west side of workshop courtyard)
     this.controller.yaw = -Math.PI * 0.5;
     this.playerRig.root.rotation.y = this.controller.yaw;
-    this.showToast('Crafting Oak Stool… Move to cancel', ECONOMY_CONFIG.craftDurationSec);
+    this.showToast(
+      `Crafting ${PRODUCTS[productId].name}… Move to cancel`,
+      getCraftDuration(this.craftState, productId),
+    );
     this.emitHud();
     return true;
+  }
+
+  startCraftStoolAction(): boolean {
+    return this.startCraftProductAction('stool');
   }
 
   cancelCrafting(showFeedback = true): void {
@@ -586,9 +819,9 @@ export class MegaCityEngine {
     this.emitHud();
   }
 
-  sellStoolAction(buyerLabel: string): void {
+  sellProductAction(productId: ProductId, buyerLabel: string): void {
     this.audio.unlock();
-    const res = sellStool(this.craftState, buyerLabel);
+    const res = sellProduct(this.craftState, productId, buyerLabel);
     if (!res.changed) {
       this.showToast(res.reason ?? 'Nothing to sell right now.');
       this.emitHud();
@@ -598,7 +831,68 @@ export class MegaCityEngine {
     this.saveCraftState();
     this.playerAnim.triggerInteract();
     this.audio.playCoin();
-    this.showToast(`Sold Oak Stool (+$${ECONOMY_CONFIG.stoolSalePrice}).`);
+    this.particles.emitBurst(this.controller.x, this.controller.y + 1.4, this.controller.z, 14, {
+      colorHex: 0xf4c462,
+      speed: 2.6,
+      upBias: 3.1,
+      gravity: -5.2,
+      scale: 0.95,
+    });
+    this.showToast(`Sold ${PRODUCTS[productId].name} (+$${res.payout}).`);
+    this.emitHud();
+  }
+
+  sellStoolAction(buyerLabel: string): void {
+    this.sellProductAction('stool', buyerLabel);
+  }
+
+  fulfillContractAction(landmarkId: string): void {
+    this.audio.unlock();
+    const buyer = this.craftState.activeContract.buyerName;
+    const bonus = this.craftState.activeContract.bonusPayout;
+    const res = fulfillContract(this.craftState, landmarkId);
+    if (!res.changed) {
+      this.showToast(res.reason ?? 'Cannot fulfill contract right now.');
+      this.emitHud();
+      return;
+    }
+    this.craftState = res.state;
+    this.saveCraftState();
+    this.playerAnim.triggerInteract();
+    this.audio.playContractComplete();
+    this.syncContractBeaconPosition(this.elapsed);
+    this.particles.emitBurst(this.controller.x, this.controller.y + 1.5, this.controller.z, 22, {
+      colorHex: 0xffd166,
+      speed: 3.4,
+      upBias: 3.8,
+      gravity: -4.8,
+      scale: 1.15,
+      life: 0.95,
+    });
+    this.showToast(`Contract delivered to ${buyer}! +$${res.payout} (incl. $${bonus} bonus)`, 3.6);
+    this.emitHud();
+  }
+
+  purchaseUpgradeAction(upgradeId: UpgradeId): void {
+    this.audio.unlock();
+    const res = purchaseUpgrade(this.craftState, upgradeId);
+    if (!res.changed) {
+      this.showToast(res.reason ?? 'Cannot purchase upgrade.');
+      this.emitHud();
+      return;
+    }
+    this.craftState = res.state;
+    this.saveCraftState();
+    this.playerAnim.triggerInteract();
+    this.audio.playUpgrade();
+    this.particles.emitBurst(this.controller.x, this.controller.y + 1.5, this.controller.z, 20, {
+      colorHex: 0x61c4d9,
+      speed: 3.0,
+      upBias: 3.4,
+      gravity: -4.2,
+      scale: 1.1,
+    });
+    this.showToast(`Unlocked ${UPGRADES[upgradeId].name}!`, 3.2);
     this.emitHud();
   }
 
@@ -699,8 +993,11 @@ export class MegaCityEngine {
       if (this.phase === 'title') {
         this.elapsed += dt;
         this.skyUniforms.uTime.value = this.elapsed;
+        this.applyTimeOfDayLighting(dt);
         this.traffic.update(dt);
         this.updatePedestrians(dt);
+        this.particles.update(dt);
+        this.syncContractBeaconPosition(this.elapsed);
         this.playerAnim.update(this.playerRig, dt, 0, false, 0, 'idle');
         this.updateTitleCamera(this.elapsed);
         for (let i = 0; i < this.city.waterPlumes.length; i++) {
@@ -710,6 +1007,7 @@ export class MegaCityEngine {
       } else if (this.phase === 'playing') {
         this.elapsed += dt;
         this.skyUniforms.uTime.value = this.elapsed;
+        this.applyTimeOfDayLighting(dt);
 
         if (this.toastTimer > 0) {
           this.toastTimer = Math.max(0, this.toastTimer - dt);
@@ -727,18 +1025,37 @@ export class MegaCityEngine {
           this.controller.forwardAccel = 0;
           this.controller.updateCamera(dt, this.camera, false, this.reducedMotion);
           const animEv = this.playerAnim.update(this.playerRig, dt, 0, false, 0, 'work', 0);
-          if (animEv.hammerHit) this.audio.playHammerTap();
+          if (animEv.hammerHit) {
+            this.audio.playHammerTap();
+            this.particles.emitBurst(this.controller.x - 0.6, this.controller.y + 0.95, this.controller.z, 6, {
+              colorHex: 0xd8b17b,
+              speed: 1.7,
+              upBias: 1.8,
+              spread: 0.3,
+              scale: 0.75,
+              life: 0.5,
+            });
+          }
 
-          if (this.craftElapsed >= ECONOMY_CONFIG.craftDurationSec) {
+          const duration = getCraftDuration(this.craftState, this.craftingProductId);
+          if (this.craftElapsed >= duration) {
+            const finishedId = this.craftingProductId;
             this.isCrafting = false;
             this.craftElapsed = 0;
             this.playerAnim.resetWorkCycle();
-            const res = completeCraftStool(this.craftState);
+            const res = completeCraftProduct(this.craftState, finishedId);
             if (res.changed) {
+              const p = PRODUCTS[finishedId];
               this.craftState = res.state;
               this.saveCraftState();
               this.audio.playCoin();
-              this.showToast(`Oak Stool ready! (-$${ECONOMY_CONFIG.craftHardwareCost}, -${ECONOMY_CONFIG.craftOakCost} Oak)`);
+              this.particles.emitBurst(this.controller.x, this.controller.y + 1.35, this.controller.z, 16, {
+                colorHex: 0xf4c462,
+                speed: 2.5,
+                upBias: 3.0,
+                scale: 0.95,
+              });
+              this.showToast(`${p.name} ready! (-$${p.hardwareCost}, -${p.oakCost} Oak${p.steelCost ? `, -${p.steelCost} Steel` : ''})`);
             } else {
               this.showToast(res.reason ?? 'Could not complete crafting.');
             }
@@ -763,8 +1080,29 @@ export class MegaCityEngine {
         this.traffic.update(dt);
         this.updatePedestrians(dt);
 
-        // Keep directional shadow frustum anchored tightly around player for razor-sharp shadows
-        this.sunLight.position.set(this.controller.x + 42, 74, this.controller.z + 48);
+        // Ambient fountain mist sparkles
+        this.mistTimer += dt;
+        if (this.mistTimer >= 0.45) {
+          this.mistTimer = 0;
+          this.particles.emitBurst(0, 2.8, 0, 2, {
+            colorHex: 0xdff2fa,
+            speed: 0.85,
+            upBias: 1.5,
+            spread: 0.9,
+            gravity: -2.2,
+            scale: 0.6,
+            life: 0.95,
+          });
+        }
+        this.particles.update(dt);
+
+        // Keep directional shadow frustum anchored tightly around player using active time-of-day angle
+        const pal = TIME_PALETTES[this.timeOfDay];
+        this.sunLight.position.set(
+          this.controller.x + pal.sunOffset[0],
+          pal.sunOffset[1],
+          this.controller.z + pal.sunOffset[2],
+        );
         this.sunLight.target.position.set(this.controller.x, 0, this.controller.z);
 
         // Update chunk streaming around player
@@ -781,11 +1119,13 @@ export class MegaCityEngine {
           pl.scale.y = 0.94 + Math.sin(this.elapsed * 4.2 + i * 0.7) * 0.12;
         }
 
-        // Check landmark interaction cue & E press
+        // Rotating contract beacon & grounded nearest-landmark ring
+        this.syncContractBeaconPosition(this.elapsed);
         const near = findNearestLandmark(this.controller.x, this.controller.z, LANDMARKS);
         if (near) {
           this.beaconRing.visible = true;
           this.beaconRing.position.set(near.landmark.x, WORLD_CONFIG.sidewalkHeight + 0.04, near.landmark.z);
+          (this.beaconRing.material as THREE.MeshBasicMaterial).color.set(near.landmark.accentHex);
           const s = 1 + Math.sin(this.elapsed * 3.0) * 0.08;
           this.beaconRing.scale.set(s, 1, s);
         } else {
@@ -839,9 +1179,11 @@ export class MegaCityEngine {
       webglLost: this.webglLost,
       craftState: this.craftState,
       isCrafting: this.isCrafting,
+      craftingProductId: this.craftingProductId,
       craftProgress: this.isCrafting
-        ? Math.min(1, this.craftElapsed / ECONOMY_CONFIG.craftDurationSec)
+        ? Math.min(1, this.craftElapsed / getCraftDuration(this.craftState, this.craftingProductId))
         : 0,
+      timeOfDay: this.timeOfDay,
       toastMessage: this.toastMessage,
     });
   }
@@ -867,6 +1209,7 @@ export class MegaCityEngine {
 
     this.city.dispose();
     this.traffic.dispose();
+    this.particles.dispose();
     this.playerRig.dispose();
     for (const p of this.pedestrians) p.rig.dispose();
     this.mats.dispose();
@@ -876,6 +1219,8 @@ export class MegaCityEngine {
     (this.skyDome.material as THREE.Material).dispose();
     this.beaconRing.geometry.dispose();
     (this.beaconRing.material as THREE.Material).dispose();
+    this.contractBeacon.geometry.dispose();
+    (this.contractBeacon.material as THREE.Material).dispose();
     this.audio.dispose();
     this.renderer.dispose();
     if (canvas.parentElement === this.container) {

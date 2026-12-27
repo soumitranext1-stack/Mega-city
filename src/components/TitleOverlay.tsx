@@ -107,8 +107,16 @@ export function TitleOverlay({
       </div>
 
       {/* Bottom quiet single-line control hint */}
-      <div className="mb-1 ml-2 sm:ml-6 text-xs text-[#E4DFD5] tracking-wide" style={{ textShadow: '0 1px 4px rgba(0,0,0,0.65)' }}>
-        WASD Move · Shift Run · Drag Look · Q/C Rotate · E Interact · Esc Pause
+      <div
+        className="mb-1 ml-2 sm:ml-6 self-start px-3 py-1 text-xs text-[#F2EDE2] tracking-wide"
+        style={{
+          background:
+            'linear-gradient(90deg, rgba(14,22,33,0.68) 0%, rgba(14,22,33,0.52) 80%, rgba(14,22,33,0) 100%)',
+          textShadow: '0 1px 4px rgba(0,0,0,0.75)',
+          borderRadius: '3px',
+        }}
+      >
+        WASD Move · Shift Run · Drag Look · Q/C Rotate · T Lighting · E Interact · Esc Pause
       </div>
     </div>
   );

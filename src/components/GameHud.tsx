@@ -1,5 +1,20 @@
 import { useEffect, useRef } from 'react';
-import { Pause, Volume2, VolumeX, Compass, Hand } from 'lucide-react';
+import {
+  Compass,
+  Hand,
+  Moon,
+  Pause,
+  Sun,
+  Sunrise,
+  Volume2,
+  VolumeX,
+} from 'lucide-react';
+import {
+  getCraftsmanRank,
+  getTotalGoods,
+  PRODUCTS,
+  type TimeOfDay,
+} from '../game/economy';
 import { type HudSnapshot } from '../game/engine';
 import { DISTRICTS, LANDMARKS, ROAD_LINES } from '../game/world/districts';
 
@@ -8,15 +23,23 @@ interface GameHudProps {
   showTouchControls: boolean;
   onPause: () => void;
   onToggleMute: () => void;
+  onCycleTime: () => void;
   onInteract: () => void;
   onVirtualMove: (x: number, y: number) => void;
   onVirtualRun: (run: boolean) => void;
   onTouchLook: (dx: number, dy: number) => void;
 }
 
-/** Crisp Canvas2D minimap rendered from live district roads, landmarks, and player heading. */
+const TIME_META: Record<TimeOfDay, { label: string; icon: typeof Sun }> = {
+  morning: { label: 'Morning', icon: Sun },
+  golden: { label: 'Golden', icon: Sunrise },
+  dusk: { label: 'Dusk', icon: Moon },
+};
+
+/** Crisp Canvas2D minimap rendered from live district roads, landmark roles, active contract target, and player heading. */
 function MiniMap({ hud }: { hud: HudSnapshot }) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const contractLmId = hud.craftState.activeContract.landmarkId;
 
   useEffect(() => {
     const c = canvasRef.current;
@@ -30,7 +53,7 @@ function MiniMap({ hud }: { hud: HudSnapshot }) {
     const cz = size * 0.5;
 
     ctx.clearRect(0, 0, size, size);
-    ctx.fillStyle = '#192433';
+    ctx.fillStyle = '#141E2B';
     ctx.fillRect(0, 0, size, size);
 
     // Subtle district blocks
@@ -45,7 +68,7 @@ function MiniMap({ hud }: { hud: HudSnapshot }) {
     }
 
     // Road arteries
-    ctx.strokeStyle = '#536275';
+    ctx.strokeStyle = '#4C5B6E';
     ctx.lineWidth = 5;
     for (const r of ROAD_LINES) {
       ctx.beginPath();
@@ -63,13 +86,43 @@ function MiniMap({ hud }: { hud: HudSnapshot }) {
     ctx.fillStyle = 'rgba(92,138,74,0.45)';
     ctx.fillRect(cx - 22 * scale, cz - 22 * scale, 44 * scale, 44 * scale);
 
-    // Landmark pins
+    // Landmark pins with role-coded shapes
     for (const lm of LANDMARKS) {
+      const lx = cx + lm.x * scale;
+      const lz = cz + lm.z * scale;
+      const isTarget = lm.id === contractLmId;
+
+      if (isTarget) {
+        ctx.strokeStyle = '#FFD166';
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.arc(lx, lz, 5.5, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+
       ctx.fillStyle = lm.accentHex;
-      ctx.beginPath();
-      ctx.arc(cx + lm.x * scale, cz + lm.z * scale, 2.6, 0, Math.PI * 2);
-      ctx.fill();
+      if (lm.id === 'artisan_workshop') {
+        ctx.fillRect(lx - 2.6, lz - 2.6, 5.2, 5.2);
+      } else if (lm.id === 'timber_depot') {
+        ctx.beginPath();
+        ctx.moveTo(lx, lz - 3.3);
+        ctx.lineTo(lx + 3.3, lz);
+        ctx.lineTo(lx, lz + 3.3);
+        ctx.lineTo(lx - 3.3, lz);
+        ctx.closePath();
+        ctx.fill();
+      } else {
+        ctx.beginPath();
+        ctx.arc(lx, lz, isTarget ? 3 : 2.3, 0, Math.PI * 2);
+        ctx.fill();
+      }
     }
+
+    // Compact North label
+    ctx.fillStyle = 'rgba(246,243,237,0.68)';
+    ctx.font = 'bold 8px JetBrains Mono, monospace';
+    ctx.textAlign = 'center';
+    ctx.fillText('N', cx, 9);
 
     // Player chevron
     const px = cx + hud.playerX * scale;
@@ -80,20 +133,20 @@ function MiniMap({ hud }: { hud: HudSnapshot }) {
     ctx.fillStyle = '#F6F3ED';
     ctx.beginPath();
     ctx.moveTo(0, -5);
-    ctx.lineTo(4, 4);
-    ctx.lineTo(0, 2);
-    ctx.lineTo(-4, 4);
+    ctx.lineTo(3.8, 3.8);
+    ctx.lineTo(0, 1.8);
+    ctx.lineTo(-3.8, 3.8);
     ctx.closePath();
     ctx.fill();
     ctx.restore();
-  }, [hud.playerX, hud.playerZ, hud.playerYaw]);
+  }, [hud.playerX, hud.playerZ, hud.playerYaw, contractLmId]);
 
   return (
     <canvas
       ref={canvasRef}
       width={96}
       height={96}
-      className="w-20 h-20 sm:w-24 sm:h-24 shrink-0"
+      className="w-18 h-18 sm:w-22 sm:h-22 shrink-0"
       style={{
         borderRadius: '4px',
         border: '1px solid rgba(255,255,255,0.18)',
@@ -108,19 +161,29 @@ export function GameHud({
   showTouchControls,
   onPause,
   onToggleMute,
+  onCycleTime,
   onInteract,
   onVirtualMove,
   onVirtualRun,
   onTouchLook,
 }: GameHudProps) {
-  // Left Virtual Joystick State (ref-based for zero re-renders)
   const joyBaseRef = useRef<HTMLDivElement | null>(null);
   const joyKnobRef = useRef<HTMLDivElement | null>(null);
   const joyPointerId = useRef<number | null>(null);
-
-  // Right Touch Look Pad State
   const lookPointerId = useRef<number | null>(null);
   const lookLast = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
+
+  const contract = hud.craftState.activeContract;
+  const contractLm = LANDMARKS.find((l) => l.id === contract.landmarkId);
+  const contractDist = contractLm
+    ? Math.round(Math.hypot(contractLm.x - hud.playerX, contractLm.z - hud.playerZ))
+    : 0;
+  const hasContractItem = (hud.craftState.inventory[contract.productId] ?? 0) > 0;
+  const totalGoods = getTotalGoods(hud.craftState);
+  const rank = getCraftsmanRank(hud.craftState.totalRevenue);
+  const timeInfo = TIME_META[hud.timeOfDay];
+  const TimeIcon = timeInfo.icon;
+  const craftingProduct = PRODUCTS[hud.craftingProductId];
 
   const updateJoystick = (clientX: number, clientY: number) => {
     const base = joyBaseRef.current;
@@ -149,69 +212,105 @@ export function GameHud({
 
   return (
     <div className="fixed inset-0 z-10 pointer-events-none safe-inset flex flex-col justify-between">
-      {/* Top Perimeter Row (Minimap + District Left · Utilities Right) */}
-      <div className="flex items-start justify-between gap-4">
-        <div
-          className="flex items-center gap-3 p-2 pr-3.5"
-          style={{
-            backgroundColor: 'rgba(16, 24, 36, 0.78)',
-            border: '1px solid rgba(255,255,255,0.14)',
-            borderRadius: '5px',
-          }}
-        >
-          <MiniMap hud={hud} />
-          <div className="min-w-[110px]">
-            <div
-              className="text-[10px] font-semibold uppercase tracking-[0.16em]"
-              style={{ color: hud.districtAccent }}
-            >
-              District
+      {/* Top Perimeter Row */}
+      <div className="flex items-start justify-between gap-3">
+        {/* Left: Minimap + District + Compact Active Contract Strip */}
+        <div className="flex flex-col gap-1.5">
+          <div
+            className="flex items-center gap-2.5 p-2 pr-3"
+            style={{
+              backgroundColor: 'rgba(16, 24, 36, 0.82)',
+              border: '1px solid rgba(255,255,255,0.14)',
+              borderRadius: '5px',
+            }}
+          >
+            <MiniMap hud={hud} />
+            <div className="min-w-[104px]">
+              <div
+                className="text-[9px] font-semibold uppercase tracking-[0.16em]"
+                style={{ color: hud.districtAccent }}
+              >
+                {rank.title}
+              </div>
+              <div className="font-display text-lg sm:text-xl leading-tight font-bold tracking-wide text-[#F6F3ED] whitespace-nowrap">
+                {hud.districtShort}
+              </div>
+              <div className="mt-0.5 flex items-center gap-1.5 text-[10px] text-[#B7C2D0] font-mono-num">
+                <Compass className="w-3 h-3 shrink-0" aria-hidden="true" />
+                <span>{hud.compass}</span>
+                <span aria-hidden="true">·</span>
+                <span>
+                  {hud.playerX}, {hud.playerZ}
+                </span>
+              </div>
             </div>
-            <div className="font-display text-xl leading-tight font-bold tracking-wide text-[#F6F3ED] whitespace-nowrap">
-              {hud.districtShort}
-            </div>
-            <div className="mt-1 flex items-center gap-2 text-[11px] text-[#B7C2D0] font-mono-num">
-              <Compass className="w-3 h-3 shrink-0" aria-hidden="true" />
-              <span>{hud.compass}</span>
-              <span aria-hidden="true">·</span>
-              <span>
-                {hud.playerX}, {hud.playerZ}
+          </div>
+
+          <div
+            className="px-2.5 py-1.5 text-[10px] sm:text-[11px] flex items-center justify-between gap-3"
+            style={{
+              backgroundColor: 'rgba(16, 24, 36, 0.82)',
+              borderLeft: `3px solid ${hasContractItem ? '#FFD166' : '#C9742A'}`,
+              borderTop: '1px solid rgba(255,255,255,0.1)',
+              borderRight: '1px solid rgba(255,255,255,0.1)',
+              borderBottom: '1px solid rgba(255,255,255,0.1)',
+              borderRadius: '3px',
+            }}
+            data-testid="hud-contract"
+          >
+            <div className="flex items-center gap-2 min-w-0 truncate text-[#F6F3ED]">
+              <span className="uppercase tracking-[0.12em] text-[#CBA65C] font-semibold shrink-0">
+                Order
+              </span>
+              <span className="font-medium truncate">
+                1 {PRODUCTS[contract.productId].shortName} → {contract.buyerName}
               </span>
             </div>
+            <span className="font-mono-num text-[#FFD166] shrink-0">
+              {contractDist}m · +${contract.bonusPayout}
+            </span>
           </div>
         </div>
 
-        {/* Right Compact Utility Cluster */}
-        <div className="flex items-center gap-2 pointer-events-auto">
+        {/* Right: Resources + Utility Buttons */}
+        <div className="flex items-start gap-2 pointer-events-auto">
           <div
-            className="px-3.5 py-2 text-right hidden sm:flex items-center gap-4"
+            className="px-2.5 sm:px-3.5 py-1.5 sm:py-2 text-right flex items-center gap-2.5 sm:gap-4"
             style={{
-              backgroundColor: 'rgba(16, 24, 36, 0.78)',
+              backgroundColor: 'rgba(16, 24, 36, 0.82)',
               border: '1px solid rgba(255,255,255,0.14)',
               borderRadius: '5px',
             }}
           >
             <div>
-              <div className="text-[10px] uppercase tracking-[0.14em] text-[#B7C2D0]">
+              <div className="text-[9px] uppercase tracking-[0.14em] text-[#B7C2D0]">
                 Oak
               </div>
-              <div className="font-mono-num text-sm font-medium text-[#F6F3ED]" data-testid="hud-oak">
+              <div className="font-mono-num text-xs sm:text-sm font-medium text-[#F6F3ED]" data-testid="hud-oak">
                 {hud.craftState.oak}
               </div>
             </div>
             <div>
-              <div className="text-[10px] uppercase tracking-[0.14em] text-[#B7C2D0]">
-                Stools
+              <div className="text-[9px] uppercase tracking-[0.14em] text-[#B7C2D0]">
+                Steel
               </div>
-              <div className="font-mono-num text-sm font-medium text-[#F6F3ED]" data-testid="hud-stools">
-                {hud.craftState.stools}
+              <div className="font-mono-num text-xs sm:text-sm font-medium text-[#F6F3ED]" data-testid="hud-steel">
+                {hud.craftState.steel}
               </div>
             </div>
-            <div className="pl-3 border-l border-white/12">
-              <div className="text-[10px] uppercase tracking-[0.16em] text-[#CBA65C]">
+            <div>
+              <div className="text-[9px] uppercase tracking-[0.14em] text-[#B7C2D0]">
+                Stock
+              </div>
+              <div className="font-mono-num text-xs sm:text-sm font-medium text-[#F6F3ED]" data-testid="hud-stools">
+                {totalGoods}
+              </div>
+            </div>
+            <div className="pl-2.5 sm:pl-3 border-l border-white/12">
+              <div className="text-[9px] uppercase tracking-[0.16em] text-[#CBA65C]">
                 Capital
               </div>
-              <div className="font-mono-num text-sm font-medium text-[#F6F3ED]" data-testid="hud-capital">
+              <div className="font-mono-num text-xs sm:text-sm font-semibold text-[#F6F3ED]" data-testid="hud-capital">
                 ${hud.craftState.capital.toLocaleString()}
               </div>
             </div>
@@ -222,12 +321,31 @@ export function GameHud({
             tabIndex={-1}
             onClick={(e) => {
               e.currentTarget.blur();
+              onCycleTime();
+            }}
+            aria-label={`Change lighting (current: ${timeInfo.label})`}
+            title={`Lighting: ${timeInfo.label} (T)`}
+            className="w-9 h-9 sm:w-10 sm:h-10 flex items-center justify-center text-[#F4F1EA] hover:bg-white/15 cursor-pointer transition-colors"
+            style={{
+              backgroundColor: 'rgba(16, 24, 36, 0.82)',
+              border: '1px solid rgba(255,255,255,0.16)',
+              borderRadius: '5px',
+            }}
+          >
+            <TimeIcon className="w-4 h-4 text-[#FFD166]" />
+          </button>
+
+          <button
+            type="button"
+            tabIndex={-1}
+            onClick={(e) => {
+              e.currentTarget.blur();
               onToggleMute();
             }}
             aria-label={hud.muted ? 'Unmute audio' : 'Mute audio'}
-            className="w-10 h-10 flex items-center justify-center text-[#F4F1EA] hover:bg-white/15 cursor-pointer transition-colors"
+            className="w-9 h-9 sm:w-10 sm:h-10 flex items-center justify-center text-[#F4F1EA] hover:bg-white/15 cursor-pointer transition-colors"
             style={{
-              backgroundColor: 'rgba(16, 24, 36, 0.78)',
+              backgroundColor: 'rgba(16, 24, 36, 0.82)',
               border: '1px solid rgba(255,255,255,0.16)',
               borderRadius: '5px',
             }}
@@ -243,9 +361,9 @@ export function GameHud({
               onPause();
             }}
             aria-label="Pause game"
-            className="w-10 h-10 flex items-center justify-center text-[#F4F1EA] hover:bg-white/15 cursor-pointer transition-colors"
+            className="w-9 h-9 sm:w-10 sm:h-10 flex items-center justify-center text-[#F4F1EA] hover:bg-white/15 cursor-pointer transition-colors"
             style={{
-              backgroundColor: 'rgba(16, 24, 36, 0.78)',
+              backgroundColor: 'rgba(16, 24, 36, 0.82)',
               border: '1px solid rgba(255,255,255,0.16)',
               borderRadius: '5px',
             }}
@@ -256,12 +374,12 @@ export function GameHud({
       </div>
 
       {/* Center-bottom context-sensitive Landmark Interaction Prompt, Craft Bar & Feedback Toast */}
-      <div className="flex flex-col items-center gap-2.5 pb-1">
+      <div className="flex flex-col items-center gap-2 pb-1">
         {hud.toastMessage && (
           <div
             className="px-4 py-1.5 text-xs font-medium text-[#F6F3ED]"
             style={{
-              backgroundColor: 'rgba(16, 24, 36, 0.9)',
+              backgroundColor: 'rgba(16, 24, 36, 0.92)',
               border: '1px solid rgba(203,166,92,0.55)',
               borderRadius: '4px',
             }}
@@ -274,22 +392,25 @@ export function GameHud({
 
         {hud.isCrafting && (
           <div
-            className="w-64 p-2.5"
+            className="w-68 p-2.5"
             style={{
-              backgroundColor: 'rgba(16, 24, 36, 0.9)',
-              border: '1px solid #C9742A',
+              backgroundColor: 'rgba(16, 24, 36, 0.92)',
+              border: `1px solid ${craftingProduct.accentHex}`,
               borderRadius: '5px',
             }}
             data-testid="craft-progress"
           >
             <div className="flex items-center justify-between text-[10px] uppercase tracking-[0.14em] text-[#F6F3ED] mb-1.5">
-              <span>Crafting Oak Stool</span>
+              <span>Crafting {craftingProduct.name}</span>
               <span className="font-mono-num">{Math.round(hud.craftProgress * 100)}%</span>
             </div>
             <div className="w-full h-1.5 bg-white/15 overflow-hidden" style={{ borderRadius: '2px' }}>
               <div
-                className="h-full bg-[#C9742A]"
-                style={{ width: `${Math.round(hud.craftProgress * 100)}%` }}
+                className="h-full"
+                style={{
+                  width: `${Math.round(hud.craftProgress * 100)}%`,
+                  backgroundColor: craftingProduct.accentHex,
+                }}
               />
             </div>
             <div className="mt-1 text-[10px] text-[#B7C2D0] text-center">
@@ -302,9 +423,9 @@ export function GameHud({
           <button
             type="button"
             onClick={onInteract}
-            className="pointer-events-auto flex items-center gap-3 px-4 py-2.5 text-left cursor-pointer transition-colors hover:brightness-110"
+            className="pointer-events-auto flex items-center gap-3 px-4 py-2 text-left cursor-pointer transition-colors hover:brightness-110"
             style={{
-              backgroundColor: 'rgba(16, 24, 36, 0.88)',
+              backgroundColor: 'rgba(16, 24, 36, 0.9)',
               border: `1px solid ${hud.nearbyLandmark.accentHex}`,
               borderRadius: '5px',
             }}
@@ -317,7 +438,9 @@ export function GameHud({
             </span>
             <div>
               <div className="text-[10px] uppercase tracking-[0.14em] text-[#B7C2D0]">
-                {hud.nearbyLandmark.role}
+                {hud.nearbyLandmark.id === contract.landmarkId
+                  ? `Active Contract · ${hud.nearbyLandmark.role}`
+                  : hud.nearbyLandmark.role}
               </div>
               <div className="text-sm font-semibold text-[#F6F3ED] whitespace-nowrap">
                 {hud.nearbyLandmark.name}
@@ -335,18 +458,17 @@ export function GameHud({
               textShadow: '0 1px 2px rgba(0,0,0,0.65)',
             }}
           >
-            WASD Move · Shift Run · Drag Look · Scroll Zoom · E Inspect · Esc Pause
+            WASD Move · Shift Run · Drag Look · T Lighting · E Inspect · Esc Pause
           </div>
         )}
       </div>
 
-      {/* Landscape Mobile Controls (Left Virtual Joystick · Right Look Pad & Action Buttons) */}
+      {/* Landscape Mobile Controls */}
       {showTouchControls && (
         <>
-          {/* Left Virtual Joystick */}
           <div
             ref={joyBaseRef}
-            className="fixed bottom-6 left-6 z-20 w-28 h-28 flex items-center justify-center pointer-events-auto touch-none"
+            className="fixed bottom-6 left-6 z-20 w-26 h-26 flex items-center justify-center pointer-events-auto touch-none"
             style={{
               backgroundColor: 'rgba(16,24,36,0.52)',
               border: '1.5px solid rgba(255,255,255,0.28)',
@@ -370,16 +492,15 @@ export function GameHud({
           >
             <div
               ref={joyKnobRef}
-              className="w-11 h-11"
+              className="w-10 h-10"
               style={{
-                backgroundColor: 'rgba(244,241,234,0.82)',
+                backgroundColor: 'rgba(244,241,234,0.84)',
                 borderRadius: '9999px',
                 boxShadow: '0 4px 12px rgba(0,0,0,0.35)',
               }}
             />
           </div>
 
-          {/* Right Look Pad */}
           <div
             className="fixed bottom-6 right-4 z-10 w-44 h-36 pointer-events-auto touch-none"
             onPointerDown={(e) => {
@@ -403,8 +524,7 @@ export function GameHud({
             aria-label="Camera look area"
           />
 
-          {/* Right Action Cluster (Run Hold + Context Interact) */}
-          <div className="fixed bottom-8 right-6 z-20 flex items-end gap-3 pointer-events-auto">
+          <div className="fixed bottom-7 right-6 z-20 flex items-end gap-3 pointer-events-auto">
             <button
               type="button"
               onPointerDown={() => onVirtualRun(true)}

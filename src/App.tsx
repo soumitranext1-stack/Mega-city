@@ -33,7 +33,9 @@ const INITIAL_HUD: HudSnapshot = {
   webglLost: false,
   craftState: createInitialCraftState(),
   isCrafting: false,
+  craftingProductId: 'stool',
   craftProgress: 0,
+  timeOfDay: 'morning',
   toastMessage: null,
 };
 
@@ -84,7 +86,7 @@ export default function App() {
     };
   }, []);
 
-  // Global keyboard shortcuts (Enter/Space on Title, Esc/P for Pause, M for Mute)
+  // Global keyboard shortcuts (Enter/Space on Title, Esc/P for Pause, M for Mute, T for Lighting)
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const engine = engineRef.current;
@@ -105,6 +107,9 @@ export default function App() {
       }
       if (e.code === 'KeyM' && !e.repeat) {
         engine.setMuted(!hud.muted);
+      }
+      if (e.code === 'KeyT' && !e.repeat && hud.phase === 'playing') {
+        engine.cycleTimeOfDay();
       }
     };
     window.addEventListener('keydown', onKey);
@@ -153,6 +158,7 @@ export default function App() {
           showTouchControls={showTouchControls}
           onPause={() => engineRef.current?.setPhase('paused')}
           onToggleMute={() => engineRef.current?.setMuted(!hud.muted)}
+          onCycleTime={() => engineRef.current?.cycleTimeOfDay()}
           onInteract={() => engineRef.current?.triggerInteract()}
           onVirtualMove={(x, y) => engineRef.current?.setVirtualMove(x, y)}
           onVirtualRun={(run) => engineRef.current?.setVirtualRun(run)}
@@ -165,8 +171,11 @@ export default function App() {
           landmark={activeLandmark}
           craftState={hud.craftState}
           onGatherOak={(src) => engineRef.current?.gatherOakAction(src)}
-          onCraftStool={() => engineRef.current?.startCraftStoolAction()}
-          onSellStool={(buyer) => engineRef.current?.sellStoolAction(buyer)}
+          onGatherSteel={(src) => engineRef.current?.gatherSteelAction(src)}
+          onCraftProduct={(pid) => engineRef.current?.startCraftProductAction(pid)}
+          onSellProduct={(pid, buyer) => engineRef.current?.sellProductAction(pid, buyer)}
+          onFulfillContract={(lmId) => engineRef.current?.fulfillContractAction(lmId)}
+          onPurchaseUpgrade={(uid) => engineRef.current?.purchaseUpgradeAction(uid)}
           onClose={() => setActiveLandmark(null)}
         />
       )}
@@ -175,10 +184,12 @@ export default function App() {
         <PauseModal
           qualityPreset={hud.qualityPreset}
           resolvedQuality={hud.resolvedQuality}
+          timeOfDay={hud.timeOfDay}
           muted={hud.muted}
           showTouchControls={forceTouch}
           onResume={() => engineRef.current?.setPhase('playing')}
           onChangeQuality={handleChangeQuality}
+          onCycleTime={() => engineRef.current?.cycleTimeOfDay()}
           onToggleMute={() => engineRef.current?.setMuted(!hud.muted)}
           onToggleTouchControls={() => setForceTouch((v) => !v)}
           onResetPosition={() => {
