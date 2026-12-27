@@ -10,6 +10,7 @@ interface PauseModalProps {
   onToggleMute: () => void;
   onToggleTouchControls: () => void;
   onResetPosition: () => void;
+  onResetProgress: () => void;
   onReturnTitle: () => void;
 }
 
@@ -30,6 +31,7 @@ export function PauseModal({
   onToggleMute,
   onToggleTouchControls,
   onResetPosition,
+  onResetProgress,
   onReturnTitle,
 }: PauseModalProps) {
   return (
@@ -109,14 +111,22 @@ export function PauseModal({
           >
             Resume City
           </button>
-          <div className="grid grid-cols-2 gap-2.5">
+          <div className="grid grid-cols-3 gap-2">
             <button
               type="button"
               onClick={onResetPosition}
               className="py-2 text-xs font-medium text-[#D5DCE4] bg-white/6 hover:bg-white/12 cursor-pointer transition-colors"
               style={{ borderRadius: '4px' }}
             >
-              Reset to Plaza
+              Reset Plaza
+            </button>
+            <button
+              type="button"
+              onClick={onResetProgress}
+              className="py-2 text-xs font-medium text-[#E0B184] bg-white/6 hover:bg-white/12 cursor-pointer transition-colors"
+              style={{ borderRadius: '4px' }}
+            >
+              Reset Save
             </button>
             <button
               type="button"

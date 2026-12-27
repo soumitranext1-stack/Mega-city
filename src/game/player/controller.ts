@@ -27,6 +27,7 @@ export class PlayerController {
   y: number = WORLD_CONFIG.sidewalkHeight;
   yaw = Math.PI; // facing -Z (Math.sin(PI)=0, Math.cos(PI)=-1 -> matches character front +Z rotated PI)
   speed = 0;
+  forwardAccel = 0;
   turnRate = 0;
   running = false;
 
@@ -53,6 +54,7 @@ export class PlayerController {
     this.camPitch = CAMERA_CONFIG.defaultPitch;
     this.camDist = CAMERA_CONFIG.defaultDistance;
     this.speed = 0;
+    this.forwardAccel = 0;
     this.turnRate = 0;
     this.running = false;
     this.keys.clear();
@@ -92,6 +94,20 @@ export class PlayerController {
     if (!this.interactQueued) return false;
     this.interactQueued = false;
     return true;
+  }
+
+  hasMoveIntent(): boolean {
+    return (
+      Math.hypot(this.virtualInput.moveX, this.virtualInput.moveY) > 0.1 ||
+      this.keys.has('KeyW') ||
+      this.keys.has('KeyA') ||
+      this.keys.has('KeyS') ||
+      this.keys.has('KeyD') ||
+      this.keys.has('ArrowUp') ||
+      this.keys.has('ArrowDown') ||
+      this.keys.has('ArrowLeft') ||
+      this.keys.has('ArrowRight')
+    );
   }
 
   clearHeldInputs(): void {
@@ -174,7 +190,10 @@ export class PlayerController {
     const targetSpeed = move.magnitude * maxSpeed;
 
     const rate = targetSpeed > this.speed ? PLAYER_CONFIG.acceleration : PLAYER_CONFIG.deceleration;
+    const prevSpeed = this.speed;
     this.speed = dampValue(this.speed, targetSpeed, rate, dt);
+    const rawAccel = (this.speed - prevSpeed) / Math.max(0.016, dt);
+    this.forwardAccel = dampValue(this.forwardAccel, rawAccel, 10, dt);
 
     if (move.magnitude > 0.02) {
       const targetYaw = Math.atan2(move.x, move.z);
@@ -207,7 +226,7 @@ export class PlayerController {
     playerGroup.rotation.y = this.yaw;
   }
 
-  updateCamera(dt: number, camera: THREE.PerspectiveCamera, snap = false): void {
+  updateCamera(dt: number, camera: THREE.PerspectiveCamera, snap = false, reducedMotion = false): void {
     const horiz = Math.cos(this.camPitch) * this.camDist;
     const vert = Math.sin(this.camPitch) * this.camDist;
     _lookGoal.set(this.x, this.y + CAMERA_CONFIG.targetHeight, this.z);
@@ -229,9 +248,9 @@ export class PlayerController {
     camera.position.copy(this.smoothCamPos);
     camera.lookAt(this.smoothLookAt);
 
-    // Dynamic FOV kick while sprinting
+    // Dynamic FOV kick while sprinting (disabled when prefers-reduced-motion is active)
     const targetFov =
-      this.running && this.speed > 5.0
+      !reducedMotion && this.running && this.speed > 5.0
         ? CAMERA_CONFIG.fov + CAMERA_CONFIG.runFovBoost
         : CAMERA_CONFIG.fov;
     const nextFov = dampValue(camera.fov, targetFov, 7, dt);

@@ -46,15 +46,31 @@ src/
     RotateOverlay.tsx      # Portrait-to-landscape orientation prompt
 ```
 
-## Development & Testing
+## Master Craftsman Playable Loop
+
+1. **Gather Oak Planks**: Walk to the **Master Craftsman Workshop** lumber rack (west side of Civic Plaza) or **Northgate Timber Depot** and press `E` → **Gather +2 Oak Planks**.
+2. **Craft Oak Stool**: Inside the **Master Craftsman Workshop** modal, select **Craft Oak Stool**. Your character performs a timed workbench hammering animation (`2.4s`) with synced wood-tap audio and progress bar. Moving cancels cleanly with zero material loss or duplicate reward.
+3. **Sell & Ledger**: Bring the finished stool east to **Harborfront Retail Arcade (Oak & Loom)** and press `E` → **Sell 1 Oak Stool (+$180)**. Every transaction updates live Capital, inventory counters, the visible ledger, and `localStorage` save state (resettable anytime from **Pause → Reset Save**).
+
+## Development, Testing & GitHub Pages
 
 ```bash
 npm install
 npm run dev      # Starts dev server on http://localhost:3000
-npm run build    # Production build
-npx tsx --test src/game/rules.test.ts
+npm run lint     # TypeScript check
+npm run build    # Production web build in dist/ (uses relative base './')
+npx tsx --test src/game/rules.test.ts src/game/economy.test.ts
 ```
+
+### Deploy on GitHub Pages
+
+1. Push this repository to GitHub (default branch `main`).
+2. In your GitHub repo open **Settings → Pages → Build and deployment → Source** and choose **GitHub Actions**.
+3. The included workflow (`.github/workflows/deploy-pages.yml`) automatically runs unit tests, type-checks, builds `dist/` with relative asset paths (`base: './'`), and publishes your playable web game on GitHub Pages.
 
 ### Mobile Testing
 
-Open the dev server URL on an Android phone (same Wi-Fi or tunneled URL) in **landscape orientation**. Touch controls (virtual joystick on the left, camera drag on the right, context-sensitive Interact button) activate automatically on touch viewports and can also be toggled from the Pause menu for desktop testing.
+Open the live URL on an Android or iOS phone in **landscape orientation**. Touch controls (virtual joystick, drag camera look pad, Run button, and context Interact button) activate automatically on touch viewports and can also be toggled from the Pause menu.
+
+*All 3D models, PBR CanvasTextures (normal, AO, roughness, albedo), sky shader, and Web Audio foley are original procedural assets generated at runtime (zero third-party media dependencies).*
+

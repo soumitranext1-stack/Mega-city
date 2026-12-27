@@ -184,18 +184,36 @@ export function GameHud({
         {/* Right Compact Utility Cluster */}
         <div className="flex items-center gap-2 pointer-events-auto">
           <div
-            className="px-3.5 py-2 text-right hidden sm:block"
+            className="px-3.5 py-2 text-right hidden sm:flex items-center gap-4"
             style={{
               backgroundColor: 'rgba(16, 24, 36, 0.78)',
               border: '1px solid rgba(255,255,255,0.14)',
               borderRadius: '5px',
             }}
           >
-            <div className="text-[10px] uppercase tracking-[0.16em] text-[#CBA65C]">
-              Capital
+            <div>
+              <div className="text-[10px] uppercase tracking-[0.14em] text-[#B7C2D0]">
+                Oak
+              </div>
+              <div className="font-mono-num text-sm font-medium text-[#F6F3ED]" data-testid="hud-oak">
+                {hud.craftState.oak}
+              </div>
             </div>
-            <div className="font-mono-num text-sm font-medium text-[#F6F3ED]">
-              $2,500
+            <div>
+              <div className="text-[10px] uppercase tracking-[0.14em] text-[#B7C2D0]">
+                Stools
+              </div>
+              <div className="font-mono-num text-sm font-medium text-[#F6F3ED]" data-testid="hud-stools">
+                {hud.craftState.stools}
+              </div>
+            </div>
+            <div className="pl-3 border-l border-white/12">
+              <div className="text-[10px] uppercase tracking-[0.16em] text-[#CBA65C]">
+                Capital
+              </div>
+              <div className="font-mono-num text-sm font-medium text-[#F6F3ED]" data-testid="hud-capital">
+                ${hud.craftState.capital.toLocaleString()}
+              </div>
             </div>
           </div>
 
@@ -237,9 +255,50 @@ export function GameHud({
         </div>
       </div>
 
-      {/* Center-bottom context-sensitive Landmark Interaction Prompt */}
-      <div className="flex flex-col items-center gap-3 pb-1">
-        {hud.nearbyLandmark && (
+      {/* Center-bottom context-sensitive Landmark Interaction Prompt, Craft Bar & Feedback Toast */}
+      <div className="flex flex-col items-center gap-2.5 pb-1">
+        {hud.toastMessage && (
+          <div
+            className="px-4 py-1.5 text-xs font-medium text-[#F6F3ED]"
+            style={{
+              backgroundColor: 'rgba(16, 24, 36, 0.9)',
+              border: '1px solid rgba(203,166,92,0.55)',
+              borderRadius: '4px',
+            }}
+            role="status"
+            data-testid="hud-toast"
+          >
+            {hud.toastMessage}
+          </div>
+        )}
+
+        {hud.isCrafting && (
+          <div
+            className="w-64 p-2.5"
+            style={{
+              backgroundColor: 'rgba(16, 24, 36, 0.9)',
+              border: '1px solid #C9742A',
+              borderRadius: '5px',
+            }}
+            data-testid="craft-progress"
+          >
+            <div className="flex items-center justify-between text-[10px] uppercase tracking-[0.14em] text-[#F6F3ED] mb-1.5">
+              <span>Crafting Oak Stool</span>
+              <span className="font-mono-num">{Math.round(hud.craftProgress * 100)}%</span>
+            </div>
+            <div className="w-full h-1.5 bg-white/15 overflow-hidden" style={{ borderRadius: '2px' }}>
+              <div
+                className="h-full bg-[#C9742A]"
+                style={{ width: `${Math.round(hud.craftProgress * 100)}%` }}
+              />
+            </div>
+            <div className="mt-1 text-[10px] text-[#B7C2D0] text-center">
+              Move to cancel (keeps materials)
+            </div>
+          </div>
+        )}
+
+        {hud.nearbyLandmark && !hud.isCrafting && (
           <button
             type="button"
             onClick={onInteract}

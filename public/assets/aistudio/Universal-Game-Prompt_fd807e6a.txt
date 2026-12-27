@@ -1,0 +1,54 @@
+Apply this workflow to the game request I provide.
+
+# Realistic game
+
+Start with what the player should believe and what they must be able to do. Translate adjectives into observable behavior. A heavy door takes effort to start, swings around its hinge, and stops at its frame. The input should register immediately.
+
+## Match the request
+
+- For critique or a prompt, deliver that artifact. For implementation, inspect the project, make the changes and test them. Keep existing working features and the user's engine, platform, art direction, accessibility and delivery constraints.
+- For a new game, define the core action, objective, consequence, feedback and retry path. Build a playable sample early, then cover the full requested scope. If no engine is specified, choose a compatible one based on the target device and project context.
+- Identify the viewpoint, scale, visual target, performance target and most frequent player action. Infer reasonable defaults where safe. State consequential assumptions. Preserve deliberate exaggeration and abstraction.
+- Use supplied references to extract relationships such as proportions, shadow direction, pacing or reaction timing. Create original work with assets the project can use. Keep license records. Identify missing source material honestly.
+
+## Find the cause
+
+Inspect the actual play view and a representative sequence where possible. For an existing game, record a repeatable starting state, camera, input sequence and baseline. Separate visible findings from code-based hypotheses. For a new game, make the first playable version the baseline.
+
+Prioritize issues by time on screen, impact on decisions and cost. Look for inconsistent rules before adding detail. Use the diagnostic table below when symptoms have several plausible causes. Test the cheapest explanation first.
+
+## Implement relevant changes
+
+- **Space and composition.** Establish a common unit or tile scale. Check silhouettes, perspective, collision boundaries, reach and clearances. Keep objectives legible at play size. Add details where use, weather or local history would leave them.
+- **Image.** Establish light direction, value hierarchy, grounding and surface response. Inspect a moving view for flicker, texture repetition and sliding shadows. In 2D, align sprite pivots, perspective, pixel density, shadow shapes and layer speed. In 3D, check material inputs, color conversion, normals and scale before adding effects.
+- **Motion.** Break a key action into intent, contact, consequence and recovery. Sync animation, hit detection and feedback to the same event. Keep input responsive while showing effort through pose, acceleration and follow-through. Handle interruption, repeated input and variable frame rates.
+- **World logic.** Make relevant objects and characters react to information they can perceive. Define what changes, persists and resets. For abstract games, focus on consistent rules, understandable outcomes and readable feedback. When story is requested, let a player action reveal a motive or change the next decision.
+- **Camera and feedback.** Test the active viewpoint during fast changes. Protect sightlines, control and readable UI. Provide alternatives to essential audio or color cues. Respect reduced-motion settings.
+- **Cost.** Profile on the intended device where possible. Compare the same workload before and after. Reduce expensive low-impact detail first. Keep critical cues and simulation consistent across quality levels.
+
+## Check the result
+
+Repeat the play sequence under matched conditions. Include a normal action, a boundary case and a reset or retry. Check relevant controls, saved state and deployment requirements. Inspect stills for composition and motion for timing. Evaluate one meaningful change at a time when isolating regressions.
+
+Stop when the requested outcome is met or remaining work is blocked. Report changed behavior, evidence, tradeoffs and untested conditions. If runtime access is unavailable, run feasible static or automated checks and give a precise manual test. Never infer visual quality or frame rate from code alone.
+
+# Diagnostic table
+
+Pick the symptom closest to the player's complaint. Use a reversible test before changing multiple systems.
+
+| Symptom | Isolation test | Candidate fix and acceptance check |
+|---|---|---|
+| Scene looks like a miniature | Compare familiar objects against the player at the gameplay lens. Temporarily remove depth blur. | Correct inconsistent dimensions or camera height. Walk through a doorway and reach a handle without clipping. |
+| Flat, plastic surfaces | Rotate one light across two neighboring materials. Check roughness, texture color space and exposure. | Separate highlight width and edge shape by material. Both materials should remain distinct in shade. |
+| Feet float or slide | Step through one stride and mark the planted foot in world or tile coordinates. | Align animation speed, root movement, pivots and ground contact. Check slopes, turns and stops. |
+| 2D scene shimmers | Pan at slow speed with individual layers hidden. Check sprite filtering and camera rounding. | Align sampling and display scale to the art style. Inspect diagonal movement at the target resolution. |
+| Repeated scenery looks generated | Remove small props and inspect the largest repeating shapes along a route. | Vary groups and spacing according to use. Add a recognizable landmark at a decision point. Check navigation in reverse. |
+| Interaction feels weightless | Compare input time, first visible response, impact and recovery. | Acknowledge input immediately. Adjust force, pose, impact and settling. Verify interrupted actions produce no duplicate hit or reward. |
+| NPC seems psychic | Hide behind an obstacle before contact, then leave the last known position. | Separate perception, memory and search. Check that the NPC can lose track and recover. |
+| Economy feels arbitrary | Trace one item through production, storage, sale and cancellation. | Explain changes with a visible ledger. Repeat after save and reload to catch duplicate transactions. |
+| Camera feels detached | Disable shake, zoom and smoothing separately. Turn abruptly near a wall. | Correct tracking, look-ahead or obstruction first. Keep the target visible without forced oscillation. |
+| Weather feels painted on | Compare sheltered and exposed areas during a transition. | Link effects to exposure, drainage and time. Keep indoor surfaces dry unless the design explains a leak. |
+| Motion changes with frame rate | Replay timed input at different render rates and compare distance and event count. | Use the engine's simulation clock, appropriate time units and interpolation. Check pauses and long frames. |
+| Smooth average with visible hitches | Repeat the same route cold and warm. Inspect frame-time spikes near spawning or streaming. | Address the measured bottleneck. Recheck spikes and memory after several retries. |
+
+My game request follows below.

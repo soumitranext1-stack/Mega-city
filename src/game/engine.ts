@@ -10,6 +10,16 @@ import {
   type ResolvedQuality,
   WORLD_CONFIG,
 } from './config';
+import {
+  canCraftStool,
+  completeCraftStool,
+  type CraftState,
+  createInitialCraftState,
+  ECONOMY_CONFIG,
+  gatherOak,
+  parseCraftState,
+  sellStool,
+} from './economy';
 import { createCityMaterials, type CityMaterials } from './materials';
 import { CharacterAnimator } from './player/animations';
 import {
@@ -48,6 +58,10 @@ export interface HudSnapshot {
   muted: boolean;
   isSoftwareGl: boolean;
   webglLost: boolean;
+  craftState: CraftState;
+  isCrafting: boolean;
+  craftProgress: number;
+  toastMessage: string | null;
 }
 
 interface PedestrianAgent {
@@ -184,8 +198,15 @@ export class MegaCityEngine {
   private resolvedQuality: ResolvedQuality = 'balanced';
   private readonly isSoftwareGl: boolean;
   private readonly isTouchDevice: boolean;
+  private readonly reducedMotion: boolean;
   private webglLost = false;
   private disposed = false;
+
+  private craftState: CraftState;
+  private isCrafting = false;
+  private craftElapsed = 0;
+  private toastMessage: string | null = null;
+  private toastTimer = 0;
 
   private frameId = 0;
   private lastTime = 0;
@@ -209,6 +230,19 @@ export class MegaCityEngine {
     this.isTouchDevice =
       typeof window !== 'undefined' &&
       ('ontouchstart' in window || navigator.maxTouchPoints > 0);
+    this.reducedMotion =
+      typeof window !== 'undefined' &&
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    try {
+      this.craftState = parseCraftState(
+        typeof window !== 'undefined'
+          ? window.localStorage.getItem(ECONOMY_CONFIG.saveStorageKey)
+          : null,
+      );
+    } catch {
+      this.craftState = createInitialCraftState();
+    }
 
     // 1. Renderer setup with ACESFilmic tone mapping and software-GL guard
     this.renderer = new THREE.WebGLRenderer({
@@ -480,10 +514,99 @@ export class MegaCityEngine {
   }
 
   resetPlayerPosition(): void {
+    this.cancelCrafting(false);
     this.controller.reset(CITY_SPAWN.x, CITY_SPAWN.z, CITY_SPAWN.yaw);
     this.playerRig.root.position.set(this.controller.x, this.controller.y, this.controller.z);
     this.playerRig.root.rotation.y = this.controller.yaw;
-    this.controller.updateCamera(0.016, this.camera, true);
+    this.controller.updateCamera(0.016, this.camera, true, this.reducedMotion);
+    this.emitHud();
+  }
+
+  private saveCraftState(): void {
+    try {
+      window.localStorage.setItem(
+        ECONOMY_CONFIG.saveStorageKey,
+        JSON.stringify(this.craftState),
+      );
+    } catch {
+      // Ignore storage quota/private-mode errors
+    }
+  }
+
+  private showToast(msg: string, duration = 2.6): void {
+    this.toastMessage = msg;
+    this.toastTimer = duration;
+  }
+
+  gatherOakAction(sourceLabel: string): void {
+    this.audio.unlock();
+    const res = gatherOak(this.craftState, sourceLabel);
+    if (!res.changed) {
+      this.showToast(res.reason ?? 'Cannot gather oak right now.');
+      this.emitHud();
+      return;
+    }
+    this.craftState = res.state;
+    this.saveCraftState();
+    this.playerAnim.triggerInteract();
+    this.audio.playWoodPickup();
+    this.showToast(`+${ECONOMY_CONFIG.oakBundleQty} Oak Planks loaded.`);
+    this.emitHud();
+  }
+
+  startCraftStoolAction(): boolean {
+    this.audio.unlock();
+    if (this.isCrafting) return false;
+    const check = canCraftStool(this.craftState);
+    if (!check.ok) {
+      this.showToast(check.reason ?? 'Cannot craft right now.');
+      this.emitHud();
+      return false;
+    }
+    this.isCrafting = true;
+    this.craftElapsed = 0;
+    this.playerAnim.resetWorkCycle();
+    this.controller.clearHeldInputs();
+    // Face workbench smoothly (-X west side of workshop courtyard)
+    this.controller.yaw = -Math.PI * 0.5;
+    this.playerRig.root.rotation.y = this.controller.yaw;
+    this.showToast('Crafting Oak Stool… Move to cancel', ECONOMY_CONFIG.craftDurationSec);
+    this.emitHud();
+    return true;
+  }
+
+  cancelCrafting(showFeedback = true): void {
+    if (!this.isCrafting) return;
+    this.isCrafting = false;
+    this.craftElapsed = 0;
+    this.playerAnim.resetWorkCycle();
+    if (showFeedback) {
+      this.showToast('Crafting cancelled — materials kept.');
+    }
+    this.emitHud();
+  }
+
+  sellStoolAction(buyerLabel: string): void {
+    this.audio.unlock();
+    const res = sellStool(this.craftState, buyerLabel);
+    if (!res.changed) {
+      this.showToast(res.reason ?? 'Nothing to sell right now.');
+      this.emitHud();
+      return;
+    }
+    this.craftState = res.state;
+    this.saveCraftState();
+    this.playerAnim.triggerInteract();
+    this.audio.playCoin();
+    this.showToast(`Sold Oak Stool (+$${ECONOMY_CONFIG.stoolSalePrice}).`);
+    this.emitHud();
+  }
+
+  resetProgress(): void {
+    this.cancelCrafting(false);
+    this.craftState = createInitialCraftState();
+    this.saveCraftState();
+    this.showToast('Workshop progress & ledger reset.');
     this.emitHud();
   }
 
@@ -587,17 +710,55 @@ export class MegaCityEngine {
       } else if (this.phase === 'playing') {
         this.elapsed += dt;
         this.skyUniforms.uTime.value = this.elapsed;
-        this.controller.updateSimulation(dt, this.city.colliders, this.playerRig.root);
-        this.controller.updateCamera(dt, this.camera, false);
 
-        const stepHit = this.playerAnim.update(
-          this.playerRig,
-          dt,
-          this.controller.speed,
-          this.controller.running,
-          this.controller.turnRate,
-        );
-        if (stepHit) this.audio.playFootstep(this.controller.running);
+        if (this.toastTimer > 0) {
+          this.toastTimer = Math.max(0, this.toastTimer - dt);
+          if (this.toastTimer === 0) this.toastMessage = null;
+        }
+
+        // If player moves while crafting, interrupt cleanly with zero material loss or duplicate reward
+        if (this.isCrafting && this.controller.hasMoveIntent()) {
+          this.cancelCrafting(true);
+        }
+
+        if (this.isCrafting) {
+          this.craftElapsed += dt;
+          this.controller.speed = 0;
+          this.controller.forwardAccel = 0;
+          this.controller.updateCamera(dt, this.camera, false, this.reducedMotion);
+          const animEv = this.playerAnim.update(this.playerRig, dt, 0, false, 0, 'work', 0);
+          if (animEv.hammerHit) this.audio.playHammerTap();
+
+          if (this.craftElapsed >= ECONOMY_CONFIG.craftDurationSec) {
+            this.isCrafting = false;
+            this.craftElapsed = 0;
+            this.playerAnim.resetWorkCycle();
+            const res = completeCraftStool(this.craftState);
+            if (res.changed) {
+              this.craftState = res.state;
+              this.saveCraftState();
+              this.audio.playCoin();
+              this.showToast(`Oak Stool ready! (-$${ECONOMY_CONFIG.craftHardwareCost}, -${ECONOMY_CONFIG.craftOakCost} Oak)`);
+            } else {
+              this.showToast(res.reason ?? 'Could not complete crafting.');
+            }
+            this.emitHud();
+          }
+        } else {
+          this.controller.updateSimulation(dt, this.city.colliders, this.playerRig.root);
+          this.controller.updateCamera(dt, this.camera, false, this.reducedMotion);
+
+          const animEv = this.playerAnim.update(
+            this.playerRig,
+            dt,
+            this.controller.speed,
+            this.controller.running,
+            this.controller.turnRate,
+            undefined,
+            this.controller.forwardAccel,
+          );
+          if (animEv.stepHit) this.audio.playFootstep(this.controller.running);
+        }
 
         this.traffic.update(dt);
         this.updatePedestrians(dt);
@@ -676,6 +837,12 @@ export class MegaCityEngine {
       muted: this.audio.isMuted(),
       isSoftwareGl: this.isSoftwareGl,
       webglLost: this.webglLost,
+      craftState: this.craftState,
+      isCrafting: this.isCrafting,
+      craftProgress: this.isCrafting
+        ? Math.min(1, this.craftElapsed / ECONOMY_CONFIG.craftDurationSec)
+        : 0,
+      toastMessage: this.toastMessage,
     });
   }
 

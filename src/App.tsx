@@ -10,6 +10,7 @@ import { PauseModal } from './components/PauseModal';
 import { RotateOverlay } from './components/RotateOverlay';
 import { TitleOverlay } from './components/TitleOverlay';
 import { type LandmarkDef, type QualityPreset } from './game/config';
+import { createInitialCraftState } from './game/economy';
 import { type HudSnapshot, MegaCityEngine } from './game/engine';
 
 const INITIAL_HUD: HudSnapshot = {
@@ -30,6 +31,10 @@ const INITIAL_HUD: HudSnapshot = {
   muted: false,
   isSoftwareGl: false,
   webglLost: false,
+  craftState: createInitialCraftState(),
+  isCrafting: false,
+  craftProgress: 0,
+  toastMessage: null,
 };
 
 export default function App() {
@@ -158,6 +163,10 @@ export default function App() {
       {hud.phase === 'playing' && activeLandmark && (
         <LandmarkModal
           landmark={activeLandmark}
+          craftState={hud.craftState}
+          onGatherOak={(src) => engineRef.current?.gatherOakAction(src)}
+          onCraftStool={() => engineRef.current?.startCraftStoolAction()}
+          onSellStool={(buyer) => engineRef.current?.sellStoolAction(buyer)}
           onClose={() => setActiveLandmark(null)}
         />
       )}
@@ -174,6 +183,10 @@ export default function App() {
           onToggleTouchControls={() => setForceTouch((v) => !v)}
           onResetPosition={() => {
             engineRef.current?.resetPlayerPosition();
+            engineRef.current?.setPhase('playing');
+          }}
+          onResetProgress={() => {
+            engineRef.current?.resetProgress();
             engineRef.current?.setPhase('playing');
           }}
           onReturnTitle={() => {
