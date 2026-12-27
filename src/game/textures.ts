@@ -96,17 +96,25 @@ export interface ProceduralTextureSet {
   sidewalkNormal: THREE.CanvasTexture;
   sidewalkAO: THREE.CanvasTexture;
   sidewalkRough: THREE.CanvasTexture;
+  promenadeMap: THREE.CanvasTexture;
+  promenadeNormal: THREE.CanvasTexture;
+  promenadeAO: THREE.CanvasTexture;
   graniteMap: THREE.CanvasTexture;
   graniteNormal: THREE.CanvasTexture;
   concreteMap: THREE.CanvasTexture;
   concreteNormal: THREE.CanvasTexture;
   concreteAO: THREE.CanvasTexture;
+  stuccoMap: THREE.CanvasTexture;
+  stuccoNormal: THREE.CanvasTexture;
   glassMap: THREE.CanvasTexture;
   glassNormal: THREE.CanvasTexture;
   glassRough: THREE.CanvasTexture;
   glassMetal: THREE.CanvasTexture;
   glassWarmMap: THREE.CanvasTexture;
   glassBronzeMap: THREE.CanvasTexture;
+  glassEmissive: THREE.CanvasTexture;
+  glassWarmEmissive: THREE.CanvasTexture;
+  glassBronzeEmissive: THREE.CanvasTexture;
   brickMap: THREE.CanvasTexture;
   brickNormal: THREE.CanvasTexture;
   brickAO: THREE.CanvasTexture;
@@ -119,6 +127,9 @@ export interface ProceduralTextureSet {
   barkNormal: THREE.CanvasTexture;
   foliageMap: THREE.CanvasTexture;
   foliageNormal: THREE.CanvasTexture;
+  poolTileMap: THREE.CanvasTexture;
+  waterNormal: THREE.CanvasTexture;
+  foamMap: THREE.CanvasTexture;
   contactShadow: THREE.CanvasTexture;
   dispose: () => void;
 }
@@ -130,57 +141,95 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
     return t;
   };
 
-  // 1. Weathered Charcoal Asphalt (512x512) with tire wear tracks & micro-cracks
+  // 1. Realistic Sun-Bleached Urban Asphalt (512x512) with patch repairs, oil strips, aggregate, tire wear & cracks
   const [asphC, asph] = makeCanvas(512, 512);
   const [asphHC, asphH] = makeCanvas(512, 512);
   const [asphRC, asphR] = makeCanvas(512, 512);
   {
     const rng = mulberry32(101);
-    asph.fillStyle = '#25292f';
+    asph.fillStyle = '#4c5159';
     asph.fillRect(0, 0, 512, 512);
     asphH.fillStyle = '#808080';
     asphH.fillRect(0, 0, 512, 512);
-    asphR.fillStyle = '#e0e0e0';
+    asphR.fillStyle = '#dedede';
     asphR.fillRect(0, 0, 512, 512);
 
-    // Subtle wheel-track polishing bands (lower roughness, darker albedo)
-    for (const tx of [128, 384]) {
-      const g = asph.createLinearGradient(tx - 54, 0, tx + 54, 0);
-      g.addColorStop(0, 'rgba(18,20,24,0)');
-      g.addColorStop(0.5, 'rgba(18,20,24,0.38)');
-      g.addColorStop(1, 'rgba(18,20,24,0)');
-      asph.fillStyle = g;
-      asph.fillRect(tx - 54, 0, 108, 512);
-
-      const rg = asphR.createLinearGradient(tx - 54, 0, tx + 54, 0);
-      rg.addColorStop(0, 'rgba(155,155,155,0)');
-      rg.addColorStop(0.5, 'rgba(155,155,155,0.65)');
-      rg.addColorStop(1, 'rgba(155,155,155,0)');
-      asphR.fillStyle = rg;
-      asphR.fillRect(tx - 54, 0, 108, 512);
+    // Subtle dusty shoulder edges along curbs (left/right edges of lane strip)
+    for (const edgeX of [0, 512]) {
+      const dg = asph.createLinearGradient(edgeX, 0, edgeX === 0 ? 78 : 434, 0);
+      dg.addColorStop(0, 'rgba(132,126,114,0.38)');
+      dg.addColorStop(1, 'rgba(132,126,114,0)');
+      asph.fillStyle = dg;
+      asph.fillRect(edgeX === 0 ? 0 : 434, 0, 78, 512);
     }
 
-    // Crisp mineral aggregate grain
-    for (let i = 0; i < 20000; i++) {
+    // Large organic tonal mottling / weather patches
+    for (let p = 0; p < 22; p++) {
+      const px = rng() * 512;
+      const py = rng() * 512;
+      const rad = 36 + rng() * 72;
+      const lighter = rng() > 0.45;
+      const pg = asph.createRadialGradient(px, py, 6, px, py, rad);
+      pg.addColorStop(0, lighter ? 'rgba(106,110,118,0.22)' : 'rgba(42,46,52,0.28)');
+      pg.addColorStop(1, 'rgba(76,81,89,0)');
+      asph.fillStyle = pg;
+      asph.fillRect(px - rad, py - rad, rad * 2, rad * 2);
+    }
+
+    // Occasional rectangular repaired bitumen patch
+    for (let rp = 0; rp < 2; rp++) {
+      const rx = 40 + rng() * 280;
+      const ry = 30 + rng() * 340;
+      const rw = 80 + rng() * 95;
+      const rh = 65 + rng() * 90;
+      asph.fillStyle = 'rgba(46,50,56,0.52)';
+      asph.fillRect(rx, ry, rw, rh);
+      asph.strokeStyle = 'rgba(28,31,36,0.5)';
+      asph.lineWidth = 3;
+      asph.strokeRect(rx, ry, rw, rh);
+      asphR.fillStyle = 'rgba(145,145,145,0.55)';
+      asphR.fillRect(rx, ry, rw, rh);
+    }
+
+    // Longitudinal tire-track polishing & center oil darkening (runs along V axis)
+    for (const tx of [118, 200, 312, 394]) {
+      const g = asph.createLinearGradient(tx - 26, 0, tx + 26, 0);
+      g.addColorStop(0, 'rgba(34,37,42,0)');
+      g.addColorStop(0.5, 'rgba(34,37,42,0.32)');
+      g.addColorStop(1, 'rgba(34,37,42,0)');
+      asph.fillStyle = g;
+      asph.fillRect(tx - 26, 0, 52, 512);
+
+      const rg = asphR.createLinearGradient(tx - 26, 0, tx + 26, 0);
+      rg.addColorStop(0, 'rgba(140,140,140,0)');
+      rg.addColorStop(0.5, 'rgba(140,140,140,0.68)');
+      rg.addColorStop(1, 'rgba(140,140,140,0)');
+      asphR.fillStyle = rg;
+      asphR.fillRect(tx - 26, 0, 52, 512);
+    }
+
+    // Coarse multi-scale mineral stone aggregate (clearly visible at street height)
+    for (let i = 0; i < 32000; i++) {
       const x = Math.floor(rng() * 512);
       const y = Math.floor(rng() * 512);
-      const v = Math.floor(28 + rng() * 38);
-      const s = rng() > 0.88 ? 2 : 1;
-      asph.fillStyle = `rgb(${v},${v + 2},${v + 4})`;
+      const r = rng();
+      const s = r > 0.9 ? 3 : r > 0.55 ? 2 : 1;
+      const v = Math.floor(46 + rng() * 68);
+      asph.fillStyle = `rgb(${v},${v + 2},${v + 5})`;
       asph.fillRect(x, y, s, s);
-      const hv = Math.floor(85 + rng() * 88);
+      const hv = Math.floor(72 + rng() * 116);
       asphH.fillStyle = `rgb(${hv},${hv},${hv})`;
       asphH.fillRect(x, y, s, s);
-      const rv = Math.floor(175 + rng() * 72);
+      const rv = Math.floor(155 + rng() * 92);
       asphR.fillStyle = `rgb(${rv},${rv},${rv})`;
       asphR.fillRect(x, y, s, s);
     }
 
-    // Hairline sealed tar cracks
-    asph.strokeStyle = 'rgba(14,16,19,0.55)';
-    asphH.strokeStyle = 'rgb(40,40,40)';
-    asphR.strokeStyle = 'rgb(120,120,120)';
-    for (let c = 0; c < 4; c++) {
+    // Fine sealed tar cracks
+    asph.strokeStyle = 'rgba(26,28,33,0.62)';
+    asphH.strokeStyle = 'rgb(28,28,28)';
+    asphR.strokeStyle = 'rgb(112,112,112)';
+    for (let c = 0; c < 6; c++) {
       let x = rng() * 512;
       let y = rng() * 512;
       asph.beginPath();
@@ -189,23 +238,23 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
       asph.moveTo(x, y);
       asphH.moveTo(x, y);
       asphR.moveTo(x, y);
-      for (let s = 0; s < 14; s++) {
-        x += (rng() - 0.45) * 28;
-        y += rng() * 24;
+      for (let s = 0; s < 16; s++) {
+        x += (rng() - 0.45) * 32;
+        y += rng() * 28;
         asph.lineTo(x, y);
         asphH.lineTo(x, y);
         asphR.lineTo(x, y);
       }
-      asph.lineWidth = 1.6;
-      asphH.lineWidth = 2;
-      asphR.lineWidth = 2.5;
+      asph.lineWidth = 1.8;
+      asphH.lineWidth = 2.4;
+      asphR.lineWidth = 2.6;
       asph.stroke();
       asphH.stroke();
       asphR.stroke();
     }
   }
   const asphaltMap = track(finalizeTexture(asphC, true, maxAnisotropy));
-  const asphaltNormal = track(finalizeTexture(heightToNormalCanvas(asphHC, 2.2), false, maxAnisotropy));
+  const asphaltNormal = track(finalizeTexture(heightToNormalCanvas(asphHC, 3.0), false, maxAnisotropy));
   const asphaltRough = track(finalizeTexture(asphRC, false, maxAnisotropy));
 
   // 2. Architectural Travertine/Slate Ashlar Pavers (512x512) — warm grounded contrast, NO flat white glare
@@ -270,22 +319,89 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
         swR.fillRect(x + 4, y + 4, cw - 8, ch - 8);
       }
     }
-    // Mineral stone grain & subtle wear
-    for (let i = 0; i < 10000; i++) {
+    // Natural stone mineral speckle & subtle weather mottling
+    for (let p = 0; p < 18; p++) {
+      const px = rng() * 512;
+      const py = rng() * 512;
+      const rad = 28 + rng() * 64;
+      const pg = sw.createRadialGradient(px, py, 4, px, py, rad);
+      pg.addColorStop(0, rng() > 0.5 ? 'rgba(84,78,66,0.16)' : 'rgba(195,188,174,0.12)');
+      pg.addColorStop(1, 'rgba(130,124,114,0)');
+      sw.fillStyle = pg;
+      sw.fillRect(px - rad, py - rad, rad * 2, rad * 2);
+    }
+    for (let i = 0; i < 16000; i++) {
       const x = Math.floor(rng() * 512);
       const y = Math.floor(rng() * 512);
       const dark = rng() > 0.45;
-      sw.fillStyle = dark ? 'rgba(42,38,32,0.14)' : 'rgba(205,198,186,0.09)';
-      sw.fillRect(x, y, 2, 2);
-      const hv = dark ? 140 : 210;
-      swH.fillStyle = `rgba(${hv},${hv},${hv},0.22)`;
-      swH.fillRect(x, y, 2, 2);
+      const sz = rng() > 0.8 ? 3 : 2;
+      sw.fillStyle = dark ? 'rgba(42,38,32,0.16)' : 'rgba(212,204,190,0.12)';
+      sw.fillRect(x, y, sz, sz);
+      const hv = dark ? 132 : 218;
+      swH.fillStyle = `rgba(${hv},${hv},${hv},0.28)`;
+      swH.fillRect(x, y, sz, sz);
     }
   }
   const sidewalkMap = track(finalizeTexture(swC, true, maxAnisotropy));
-  const sidewalkNormal = track(finalizeTexture(heightToNormalCanvas(swHC, 2.8), false, maxAnisotropy));
+  const sidewalkNormal = track(finalizeTexture(heightToNormalCanvas(swHC, 3.2), false, maxAnisotropy));
   const sidewalkAO = track(finalizeTexture(swAO, false, maxAnisotropy));
   const sidewalkRough = track(finalizeTexture(swRC, false, maxAnisotropy));
+
+  // 2b. Clean Dressed Sandstone Promenade Flags (512x512 — zero tie-rod dots!)
+  const [pmC, pm] = makeCanvas(512, 512);
+  const [pmHC, pmH] = makeCanvas(512, 512);
+  const [pmAO, pmA] = makeCanvas(512, 512);
+  {
+    const rng = mulberry32(228);
+    pm.fillStyle = '#5c554a';
+    pm.fillRect(0, 0, 512, 512);
+    pmH.fillStyle = '#282828';
+    pmH.fillRect(0, 0, 512, 512);
+    pmA.fillStyle = '#707070';
+    pmA.fillRect(0, 0, 512, 512);
+
+    const rows = 4;
+    const rh = 512 / rows;
+    for (let r = 0; r < rows; r++) {
+      const cols = 3;
+      const rw = 512 / cols;
+      const shift = r % 2 === 0 ? 0 : rw * 0.5;
+      for (let c = -1; c <= cols; c++) {
+        const x = c * rw + shift;
+        const y = r * rh;
+        const v = Math.floor((rng() - 0.5) * 26);
+        const warm = Math.floor((rng() - 0.5) * 14);
+        pm.fillStyle = `rgb(${176 + v + warm},${164 + v + Math.floor(warm * 0.5)},${144 + v})`;
+        pm.fillRect(x + 3, y + 3, rw - 6, rh - 6);
+        pm.strokeStyle = 'rgba(235,224,202,0.22)';
+        pm.lineWidth = 2;
+        pm.strokeRect(x + 5, y + 5, rw - 10, rh - 10);
+
+        pmH.fillStyle = `rgb(${200 + Math.floor(v * 0.4)},${200 + Math.floor(v * 0.4)},${200 + Math.floor(v * 0.4)})`;
+        pmH.fillRect(x + 3, y + 3, rw - 6, rh - 6);
+
+        const aog = pmA.createRadialGradient(x + rw * 0.5, y + rh * 0.5, 16, x + rw * 0.5, y + rh * 0.5, rw * 0.65);
+        aog.addColorStop(0, '#f4f4f4');
+        aog.addColorStop(0.84, '#d8d8d8');
+        aog.addColorStop(1, '#929292');
+        pmA.fillStyle = aog;
+        pmA.fillRect(x + 3, y + 3, rw - 6, rh - 6);
+      }
+    }
+    // Natural travertine sandstone pitting & streaks
+    for (let i = 0; i < 12000; i++) {
+      const x = Math.floor(rng() * 512);
+      const y = Math.floor(rng() * 512);
+      const w = rng() > 0.72 ? 4 : 2;
+      pm.fillStyle = rng() > 0.46 ? 'rgba(92,78,58,0.14)' : 'rgba(235,224,206,0.14)';
+      pm.fillRect(x, y, w, 1);
+      pmH.fillStyle = rng() > 0.5 ? 'rgba(140,140,140,0.22)' : 'rgba(218,218,218,0.22)';
+      pmH.fillRect(x, y, w, 1);
+    }
+  }
+  const promenadeMap = track(finalizeTexture(pmC, true, maxAnisotropy));
+  const promenadeNormal = track(finalizeTexture(heightToNormalCanvas(pmHC, 2.8), false, maxAnisotropy));
+  const promenadeAO = track(finalizeTexture(pmAO, false, maxAnisotropy));
 
   // 3. Dark Flamed Granite Plaza Accent (256x256)
   const [gnC, gn] = makeCanvas(256, 256);
@@ -384,13 +500,49 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
   const concreteNormal = track(finalizeTexture(heightToNormalCanvas(cnHC, 2.4), false, maxAnisotropy));
   const concreteAO = track(finalizeTexture(cnAO, false, maxAnisotropy));
 
-  // 5. High-Detail Curtain-Wall Skyscraper Glass Facades (1024x1024 hero asset)
+  // 4b. Fine Architectural Stucco / Plaster (256x256) so walls never look like flat plastic
+  const [stC, st] = makeCanvas(256, 256);
+  const [stHC, stH] = makeCanvas(256, 256);
+  {
+    const rng = mulberry32(353);
+    st.fillStyle = '#ddd7cd';
+    st.fillRect(0, 0, 256, 256);
+    stH.fillStyle = '#808080';
+    stH.fillRect(0, 0, 256, 256);
+    for (let p = 0; p < 16; p++) {
+      const px = rng() * 256;
+      const py = rng() * 256;
+      const rad = 22 + rng() * 48;
+      const pg = st.createRadialGradient(px, py, 2, px, py, rad);
+      pg.addColorStop(0, rng() > 0.5 ? 'rgba(120,112,102,0.09)' : 'rgba(255,252,246,0.1)');
+      pg.addColorStop(1, 'rgba(220,215,205,0)');
+      st.fillStyle = pg;
+      st.fillRect(px - rad, py - rad, rad * 2, rad * 2);
+    }
+    for (let i = 0; i < 8500; i++) {
+      const x = Math.floor(rng() * 256);
+      const y = Math.floor(rng() * 256);
+      const v = Math.floor(195 + rng() * 48);
+      st.fillStyle = `rgba(${v},${v - 4},${v - 10},0.22)`;
+      st.fillRect(x, y, 2, 2);
+      const hv = Math.floor(85 + rng() * 88);
+      stH.fillStyle = `rgb(${hv},${hv},${hv})`;
+      stH.fillRect(x, y, 2, 2);
+    }
+  }
+  const stuccoMap = track(finalizeTexture(stC, true, maxAnisotropy, 3, 2));
+  const stuccoNormal = track(finalizeTexture(heightToNormalCanvas(stHC, 2.0), false, maxAnisotropy, 3, 2));
+
+  // 5. High-Detail Curtain-Wall Skyscraper Glass Facades + Per-Window Dusk Emissive Maps (1024x1024)
   const buildGlassFacade = (seed: number, palette: 'cool' | 'warm' | 'bronze') => {
     const [gC, g] = makeCanvas(1024, 1024);
     const [hC, h] = makeCanvas(1024, 1024);
     const [rC, r] = makeCanvas(1024, 1024);
     const [mC, m] = makeCanvas(1024, 1024);
+    const [eC, e] = makeCanvas(1024, 1024);
     const rng = mulberry32(seed);
+    e.fillStyle = '#000000';
+    e.fillRect(0, 0, 1024, 1024);
 
     const frameCol = palette === 'bronze' ? '#3d332c' : palette === 'warm' ? '#4a4e52' : '#2a3744';
     const spandrelCol = palette === 'bronze' ? '#2c2520' : palette === 'warm' ? '#384047' : '#1f2e3b';
@@ -458,13 +610,37 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
         g.fillRect(paneX, paneY + 3, paneW, 8);
 
         // Occasional Venetian blind drop
+        let blindDrop = 0;
         if (rng() > 0.56) {
-          const drop = paneH * (0.22 + rng() * 0.36);
+          blindDrop = paneH * (0.22 + rng() * 0.36);
           g.fillStyle = 'rgba(220, 224, 226, 0.24)';
-          g.fillRect(paneX + 2, paneY + 2, paneW - 4, drop);
-          for (let by = paneY + 6; by < paneY + drop; by += 5) {
+          g.fillRect(paneX + 2, paneY + 2, paneW - 4, blindDrop);
+          for (let by = paneY + 6; by < paneY + blindDrop; by += 5) {
             g.fillStyle = 'rgba(30,38,48,0.16)';
             g.fillRect(paneX + 2, by, paneW - 4, 1);
+          }
+        }
+
+        // Individual window dusk lighting (warm amber/soft cool offices — zero flat glowing walls!)
+        const nightRoll = rng();
+        if (nightRoll > 0.52) {
+          const eg = e.createLinearGradient(paneX, paneY, paneX, paneY + paneH);
+          const bright = nightRoll > 0.8 ? 1 : 0.52;
+          const coolOffice = nightRoll > 0.9;
+          const topCol = coolOffice
+            ? `rgba(182, 218, 245, ${bright})`
+            : `rgba(255, 216, 152, ${bright})`;
+          const botCol = coolOffice
+            ? `rgba(98, 138, 175, ${bright * 0.65})`
+            : `rgba(188, 136, 76, ${bright * 0.6})`;
+          eg.addColorStop(0, topCol);
+          eg.addColorStop(0.6, topCol);
+          eg.addColorStop(1, botCol);
+          e.fillStyle = eg;
+          e.fillRect(paneX + 4, paneY + 4, paneW - 8, paneH - 8);
+          if (blindDrop > 0) {
+            e.fillStyle = 'rgba(0,0,0,0.45)';
+            e.fillRect(paneX + 4, paneY + 4, paneW - 8, blindDrop);
           }
         }
 
@@ -480,7 +656,7 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
         m.strokeRect(x + 3, y + 3, cw - 6, ch - 6);
       }
     }
-    return { gC, hC, rC, mC };
+    return { gC, hC, rC, mC, eC };
   };
   const coolGlass = buildGlassFacade(404, 'cool');
   const warmGlass = buildGlassFacade(409, 'warm');
@@ -491,6 +667,9 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
   const glassMetal = track(finalizeTexture(coolGlass.mC, false, maxAnisotropy));
   const glassWarmMap = track(finalizeTexture(warmGlass.gC, true, maxAnisotropy));
   const glassBronzeMap = track(finalizeTexture(bronzeGlass.gC, true, maxAnisotropy));
+  const glassEmissive = track(finalizeTexture(coolGlass.eC, true, maxAnisotropy));
+  const glassWarmEmissive = track(finalizeTexture(warmGlass.eC, true, maxAnisotropy));
+  const glassBronzeEmissive = track(finalizeTexture(bronzeGlass.eC, true, maxAnisotropy));
 
   // 6. Kiln Masonry Brick with deep recessed mortar Normal & AO (512x512)
   const [brC, br] = makeCanvas(512, 512);
@@ -670,6 +849,93 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
   const foliageMap = track(finalizeTexture(flC, true, maxAnisotropy, 2, 2));
   const foliageNormal = track(finalizeTexture(heightToNormalCanvas(flHC, 2.2), false, maxAnisotropy, 2, 2));
 
+  // 10b. Turquoise Fountain Mosaic Tile Floor (256x256)
+  const [ptC, pt] = makeCanvas(256, 256);
+  {
+    const rng = mulberry32(945);
+    pt.fillStyle = '#1e5b6e';
+    pt.fillRect(0, 0, 256, 256);
+    const sz = 16;
+    for (let y = 0; y < 256; y += sz) {
+      for (let x = 0; x < 256; x += sz) {
+        const s = rng();
+        const r = Math.floor(24 + s * 28);
+        const g = Math.floor(104 + s * 56);
+        const b = Math.floor(134 + s * 52);
+        pt.fillStyle = `rgb(${r},${g},${b})`;
+        pt.fillRect(x + 1, y + 1, sz - 2, sz - 2);
+      }
+    }
+  }
+  const poolTileMap = track(finalizeTexture(ptC, true, maxAnisotropy, 5, 5));
+
+  // 10c. Seamless Rippled Water Normal Map (256x256) for scrolling caustics/reflections
+  const [wnHC, wnH] = makeCanvas(256, 256);
+  {
+    const img = wnH.createImageData(256, 256);
+    const d = img.data;
+    const tau = Math.PI * 2;
+    for (let y = 0; y < 256; y++) {
+      for (let x = 0; x < 256; x++) {
+        const u = (x / 256) * tau;
+        const v = (y / 256) * tau;
+        const h =
+          Math.sin(u * 2 + v * 1) * 0.35 +
+          Math.cos(u * 3 - v * 2) * 0.28 +
+          Math.sin(u * 5 + v * 4) * 0.2 +
+          Math.cos(v * 6 - u * 1) * 0.17;
+        const val = Math.max(0, Math.min(255, Math.round((h * 0.5 + 0.5) * 255)));
+        const idx = (y * 256 + x) * 4;
+        d[idx] = val;
+        d[idx + 1] = val;
+        d[idx + 2] = val;
+        d[idx + 3] = 255;
+      }
+    }
+    wnH.putImageData(img, 0, 0);
+  }
+  const waterNormal = track(finalizeTexture(heightToNormalCanvas(wnHC, 2.4), false, maxAnisotropy, 3, 3));
+
+  // 10d. Translucent Frothy Waterfall Curtain / Fountain Spray Sheet (256x256)
+  const [fmC, fm] = makeCanvas(256, 256);
+  {
+    const rng = mulberry32(991);
+    fm.clearRect(0, 0, 256, 256);
+    // Feathered translucent base veil (fades out cleanly at top edge for natural mist tip)
+    const vg = fm.createLinearGradient(0, 0, 0, 256);
+    vg.addColorStop(0.0, 'rgba(244,251,255,0.0)');
+    vg.addColorStop(0.18, 'rgba(225,246,255,0.58)');
+    vg.addColorStop(0.58, 'rgba(202,238,252,0.44)');
+    vg.addColorStop(0.88, 'rgba(240,250,255,0.78)');
+    vg.addColorStop(1.0, 'rgba(255,255,255,0.18)');
+    fm.fillStyle = vg;
+    fm.fillRect(0, 0, 256, 256);
+    // Vertical aerated streaming ribbons
+    for (let i = 0; i < 68; i++) {
+      const x = rng() * 256;
+      const w = 1.5 + rng() * 5;
+      const a = 0.2 + rng() * 0.42;
+      const rg = fm.createLinearGradient(0, 0, 0, 256);
+      rg.addColorStop(0, 'rgba(255,255,255,0)');
+      rg.addColorStop(0.22, `rgba(255,255,255,${a})`);
+      rg.addColorStop(0.85, `rgba(255,255,255,${a * 0.9})`);
+      rg.addColorStop(1, 'rgba(255,255,255,0)');
+      fm.fillStyle = rg;
+      fm.fillRect(x, 0, w, 256);
+    }
+    // Fine sparkling bubbles
+    for (let i = 0; i < 280; i++) {
+      const x = rng() * 256;
+      const y = 18 + rng() * 220;
+      const r = 0.8 + rng() * 2.2;
+      fm.fillStyle = `rgba(255,255,255,${0.18 + rng() * 0.42})`;
+      fm.beginPath();
+      fm.arc(x, y, r, 0, Math.PI * 2);
+      fm.fill();
+    }
+  }
+  const foamMap = track(finalizeTexture(fmC, true, maxAnisotropy, 3, 1));
+
   // 11. Soft Radial Contact Shadow Disc (128x128)
   const [csC, cs] = makeCanvas(128, 128);
   {
@@ -693,17 +959,25 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
     sidewalkNormal,
     sidewalkAO,
     sidewalkRough,
+    promenadeMap,
+    promenadeNormal,
+    promenadeAO,
     graniteMap,
     graniteNormal,
     concreteMap,
     concreteNormal,
     concreteAO,
+    stuccoMap,
+    stuccoNormal,
     glassMap,
     glassNormal,
     glassRough,
     glassMetal,
     glassWarmMap,
     glassBronzeMap,
+    glassEmissive,
+    glassWarmEmissive,
+    glassBronzeEmissive,
     brickMap,
     brickNormal,
     brickAO,
@@ -716,6 +990,9 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
     barkNormal,
     foliageMap,
     foliageNormal,
+    poolTileMap,
+    waterNormal,
+    foamMap,
     contactShadow,
     dispose: () => {
       for (const tex of created) tex.dispose();

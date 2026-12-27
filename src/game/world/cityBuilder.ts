@@ -29,6 +29,7 @@ export interface CityWorld {
   root: THREE.Group;
   colliders: ColliderAABB[];
   waterPlumes: THREE.Object3D[];
+  waterRipples: THREE.Mesh[];
   updateStreaming: (playerX: number, playerZ: number, radius: number) => number;
   dispose: () => void;
 }
@@ -45,6 +46,7 @@ export function buildMegaCity(
   const root = new THREE.Group();
   const colliders: ColliderAABB[] = [];
   const waterPlumes: THREE.Object3D[] = [];
+  const waterRipples: THREE.Mesh[] = [];
   const chunks = new Map<string, THREE.Group>();
 
   const getChunk = (x: number, z: number): THREE.Group => {
@@ -126,32 +128,74 @@ export function buildMegaCity(
   const roadLen = 248;
   const roadW = ROAD_HALF_WIDTH * 2;
   const dashTransforms: Array<{ x: number; y: number; z: number; rotY?: number }> = [];
+  const yellowTransforms: Array<{ x: number; y: number; z: number; rotY?: number }> = [];
+  const edgeTransforms: Array<{ x: number; y: number; z: number; rotY?: number }> = [];
+  const manholeTransforms: Array<{ x: number; y: number; z: number; rotY?: number }> = [];
+  const drainTransforms: Array<{ x: number; y: number; z: number; rotY?: number }> = [];
   const stripeTransforms: Array<{ x: number; y: number; z: number; rotY?: number; scaleX?: number; scaleZ?: number }> = [];
 
   for (const pos of ROAD_LINES) {
+    // Both NS and EW roads share exact oriented geometry so wheel tracks & aggregate run ALONG the lane!
     const ns = new THREE.Mesh(new THREE.PlaneGeometry(roadW, roadLen), mats.asphalt);
     ns.rotation.x = -Math.PI * 0.5;
     ns.position.set(pos, 0.01, 0);
     ns.receiveShadow = true;
     root.add(ns);
 
-    const ew = new THREE.Mesh(new THREE.PlaneGeometry(roadLen, roadW), mats.asphalt);
+    const ew = new THREE.Mesh(new THREE.PlaneGeometry(roadW, roadLen), mats.asphalt);
     ew.rotation.x = -Math.PI * 0.5;
+    ew.rotation.z = Math.PI * 0.5;
     ew.position.set(0, 0.012, pos);
     ew.receiveShadow = true;
     root.add(ew);
 
     for (let d = -108; d <= 108; d += 12) {
       if (Math.abs(Math.abs(d) - 56) < 10) continue;
-      dashTransforms.push({ x: pos, y: 0.032, z: d, rotY: 0 });
-      dashTransforms.push({ x: d, y: 0.032, z: pos, rotY: Math.PI * 0.5 });
+      // Double solid yellow centerline segments
+      yellowTransforms.push({ x: pos - 0.16, y: 0.031, z: d, rotY: 0 });
+      yellowTransforms.push({ x: pos + 0.16, y: 0.031, z: d, rotY: 0 });
+      yellowTransforms.push({ x: d, y: 0.032, z: pos - 0.16, rotY: Math.PI * 0.5 });
+      yellowTransforms.push({ x: d, y: 0.032, z: pos + 0.16, rotY: Math.PI * 0.5 });
+      // Crisp outer shoulder white edge dashes
+      for (const side of [-1, 1]) {
+        edgeTransforms.push({ x: pos + side * (ROAD_HALF_WIDTH - 0.65), y: 0.03, z: d, rotY: 0 });
+        edgeTransforms.push({ x: d, y: 0.031, z: pos + side * (ROAD_HALF_WIDTH - 0.65), rotY: Math.PI * 0.5 });
+      }
+      // Subtle dashed lane divider reference
+      if (Math.abs(d) % 24 === 0) {
+        manholeTransforms.push({ x: pos + 1.8, y: 0.029, z: d + 4 });
+        manholeTransforms.push({ x: d - 4, y: 0.03, z: pos - 1.8 });
+        drainTransforms.push({ x: pos - (ROAD_HALF_WIDTH - 0.45), y: 0.029, z: d, rotY: 0 });
+        drainTransforms.push({ x: d, y: 0.03, z: pos + (ROAD_HALF_WIDTH - 0.45), rotY: Math.PI * 0.5 });
+      }
+    }
+    // Keep subtle white dashes only near intersections for lane guidance
+    for (const d of [-38, 38]) {
+      dashTransforms.push({ x: pos - 3.0, y: 0.032, z: d, rotY: 0 });
+      dashTransforms.push({ x: pos + 3.0, y: 0.032, z: d, rotY: 0 });
     }
   }
 
-  // Batched lane dashes in a single InstancedMesh draw call
-  const dashGeo = new THREE.PlaneGeometry(0.24, 4.6);
+  // Batched double yellow centerline markings (single draw call)
+  const yellowGeo = new THREE.PlaneGeometry(0.14, 12.1);
+  yellowGeo.rotateX(-Math.PI * 0.5);
+  root.add(buildInstancedProps(yellowGeo, mats.roadYellow, yellowTransforms, false, false));
+
+  // Batched outer shoulder lines (single draw call)
+  const edgeGeo = new THREE.PlaneGeometry(0.16, 12.1);
+  edgeGeo.rotateX(-Math.PI * 0.5);
+  root.add(buildInstancedProps(edgeGeo, mats.roadStripe, edgeTransforms, false, false));
+
+  // Subtle dashed lane guides
+  const dashGeo = new THREE.PlaneGeometry(0.22, 4.2);
   dashGeo.rotateX(-Math.PI * 0.5);
   root.add(buildInstancedProps(dashGeo, mats.roadStripe, dashTransforms, false, false));
+
+  // Cast-iron manhole covers & curbside storm drain grates for street authenticity
+  const manholeGeo = new THREE.CylinderGeometry(0.46, 0.46, 0.02, 16);
+  root.add(buildInstancedProps(manholeGeo, mats.paintedSteelDark, manholeTransforms, false, false));
+  const drainGeo = new THREE.BoxGeometry(0.52, 0.02, 1.05);
+  root.add(buildInstancedProps(drainGeo, mats.paintedSteelDark, drainTransforms, false, false));
 
   // Zebra crosswalk stripes + solid stop bars at all 4 central intersections (single InstancedMesh)
   const crosswalkOffsets = [-47.5, 47.5];
@@ -253,7 +297,7 @@ export function buildMegaCity(
       mats.granite,
     );
     curbFrame.position.set(lx, swH + 0.17, lz);
-    curbFrame.castShadow = true;
+    curbFrame.castShadow = false;
     curbFrame.receiveShadow = true;
     getChunk(lx, lz).add(curbFrame);
 
@@ -275,43 +319,43 @@ export function buildMegaCity(
   outerPlazaBand.position.set(0, swH + 0.02, 0);
   root.add(outerPlazaBand);
 
-  // Cardinal promenade runners with properly tiled square paving UVs (zero stretching)
-  const runnerMatNS = mats.concreteWarm.clone();
+  // Cardinal promenade runners with clean dressed sandstone ashlar flags (no tie-rod dots!)
+  const runnerMatNS = mats.promenade.clone();
   const nsTexMap = runnerMatNS.map?.clone();
   const nsTexNorm = runnerMatNS.normalMap?.clone();
   const nsTexAO = runnerMatNS.aoMap?.clone();
   if (nsTexMap) {
-    nsTexMap.repeat.set(2, 24);
+    nsTexMap.repeat.set(2, 26);
     nsTexMap.needsUpdate = true;
     runnerMatNS.map = nsTexMap;
   }
   if (nsTexNorm) {
-    nsTexNorm.repeat.set(2, 24);
+    nsTexNorm.repeat.set(2, 26);
     nsTexNorm.needsUpdate = true;
     runnerMatNS.normalMap = nsTexNorm;
   }
   if (nsTexAO) {
-    nsTexAO.repeat.set(2, 24);
+    nsTexAO.repeat.set(2, 26);
     nsTexAO.needsUpdate = true;
     runnerMatNS.aoMap = nsTexAO;
   }
 
-  const runnerMatEW = mats.concreteWarm.clone();
+  const runnerMatEW = mats.promenade.clone();
   const ewTexMap = runnerMatEW.map?.clone();
   const ewTexNorm = runnerMatEW.normalMap?.clone();
   const ewTexAO = runnerMatEW.aoMap?.clone();
   if (ewTexMap) {
-    ewTexMap.repeat.set(24, 2);
+    ewTexMap.repeat.set(26, 2);
     ewTexMap.needsUpdate = true;
     runnerMatEW.map = ewTexMap;
   }
   if (ewTexNorm) {
-    ewTexNorm.repeat.set(24, 2);
+    ewTexNorm.repeat.set(26, 2);
     ewTexNorm.needsUpdate = true;
     runnerMatEW.normalMap = ewTexNorm;
   }
   if (ewTexAO) {
-    ewTexAO.repeat.set(24, 2);
+    ewTexAO.repeat.set(26, 2);
     ewTexAO.needsUpdate = true;
     runnerMatEW.aoMap = ewTexAO;
   }
@@ -387,12 +431,13 @@ export function buildMegaCity(
     addStatic(tableGrp, tx, swH, tz, 0, { w: 1.5, d: 1.5, pad: 0.1 });
   }
 
-  // Sculpted Founder's Fountain
+  // Grand Multi-Tier Founder's Fountain
   const fountain = buildFountain(mats);
   fountain.traverse((o) => {
     if (o.userData.isWaterPlume) waterPlumes.push(o);
+    if (o.userData.isWaterRipple && o instanceof THREE.Mesh) waterRipples.push(o);
   });
-  addStatic(fountain, 0, swH, 0, 0, { w: 12.6, d: 12.6, pad: 0.4 });
+  addStatic(fountain, 0, swH, 0, 0, { w: 13.6, d: 13.6, pad: 0.35 });
 
   // Circular plaza benches facing Founder's Fountain + litter bins
   for (let i = 0; i < 6; i++) {
@@ -574,7 +619,7 @@ export function buildMegaCity(
   addStatic(buildLuxuryVilla(mats), 82, swH, -82, 0, { w: 18, d: 15, pad: 0.35 });
   addStatic(buildLuxuryVilla(mats), 104, swH, -82, -Math.PI * 0.5, { w: 18, d: 15, pad: 0.35 });
 
-  // --- 11. PARKED BAY VEHICLES ---
+  // --- 11. PARKED BAY VEHICLES (seated flush on sidewalk elevation swH so tires never sink) ---
   const parkedConfigs: Array<[number, number, number, 'sedan' | 'suv' | 'van', number]> = [
     [-19, 25, Math.PI * 0.5, 'van', 0xdce0e5],
     [40, 2, 0, 'sedan', 0x355c7d],
@@ -583,8 +628,8 @@ export function buildMegaCity(
     [68, -28, Math.PI, 'van', 0xc9742a],
   ];
   for (const [vx, vz, rot, type, color] of parkedConfigs) {
-    const { group } = buildVehicle(mats, type, color);
-    addStatic(group, vx, 0.02, vz, rot, { w: 2.2, d: 4.8, pad: 0.2 });
+    const { group, halfW, halfL } = buildVehicle(mats, type, color);
+    addStatic(group, vx, swH, vz, rot, { w: halfW * 2, d: halfL * 2, pad: 0.1 });
   }
 
   // --- 12. INTERSECTION TRAFFIC LIGHT GANTRIES & STREET SIGNS ---
@@ -673,16 +718,13 @@ export function buildMegaCity(
 
   let lastKey = '';
   let lastRadius = -1;
+  let lastVisibleCount = 0;
   const updateStreaming = (playerX: number, playerZ: number, radius: number): number => {
     const cx = Math.floor(playerX / WORLD_CONFIG.chunkSize);
     const cz = Math.floor(playerZ / WORLD_CONFIG.chunkSize);
     const k = `${cx},${cz}`;
     if (k === lastKey && radius === lastRadius) {
-      let count = 0;
-      chunks.forEach((grp) => {
-        if (grp.visible) count++;
-      });
-      return count;
+      return lastVisibleCount;
     }
     lastKey = k;
     lastRadius = radius;
@@ -699,6 +741,7 @@ export function buildMegaCity(
       grp.visible = show;
       if (show) visibleCount++;
     });
+    lastVisibleCount = visibleCount;
     return visibleCount;
   };
 
@@ -708,11 +751,15 @@ export function buildMegaCity(
     root,
     colliders,
     waterPlumes,
+    waterRipples,
     updateStreaming,
     dispose: () => {
       root.traverse((obj) => {
         if (obj instanceof THREE.Mesh || obj instanceof THREE.InstancedMesh) {
           obj.geometry.dispose();
+          if (obj.userData.isWaterRipple && obj.material instanceof THREE.Material) {
+            obj.material.dispose();
+          }
         }
       });
       hillMat.dispose();

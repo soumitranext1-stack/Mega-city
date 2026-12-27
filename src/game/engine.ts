@@ -39,6 +39,7 @@ import {
   PLAYER_APPEARANCE,
 } from './player/character';
 import { PlayerController } from './player/controller';
+import { type GlbCharacterHandle, loadGlbCharacter } from './player/glbCharacter';
 import {
   dampValue,
   findDistrictAt,
@@ -99,49 +100,49 @@ const TIME_PALETTES: Record<TimeOfDay, TimeOfDayPalette> = {
     skyTop: WORLD_CONFIG.skyZenithHex,
     skyHorizon: WORLD_CONFIG.skyHorizonHex,
     sunColor: WORLD_CONFIG.sunColorHex,
-    sunIntensity: 1.92,
-    sunOffset: [42, 74, 48],
+    sunIntensity: 2.22,
+    sunOffset: [42, 68, 46],
     hemiSky: WORLD_CONFIG.hemiSkyHex,
     hemiGround: WORLD_CONFIG.hemiGroundHex,
-    hemiIntensity: 0.62,
+    hemiIntensity: 0.5,
     rimColor: 0xb7d4f0,
-    rimIntensity: 0.48,
-    lampGlow: 0.95,
+    rimIntensity: 0.42,
+    lampGlow: 0.9,
     headlightGlow: 1.0,
     windowGlow: 0.0,
-    envIntensity: 1.0,
+    envIntensity: 0.85,
   },
   golden: {
     skyTop: 0x2f5f99,
     skyHorizon: 0xf2b87c,
     sunColor: 0xffb969,
-    sunIntensity: 2.25,
+    sunIntensity: 2.4,
     sunOffset: [78, 26, 22],
     hemiSky: 0x8ea9cc,
     hemiGround: 0x8f6642,
-    hemiIntensity: 0.5,
+    hemiIntensity: 0.45,
     rimColor: 0xffc68f,
-    rimIntensity: 0.4,
-    lampGlow: 2.1,
-    headlightGlow: 2.2,
-    windowGlow: 0.18,
-    envIntensity: 0.72,
+    rimIntensity: 0.36,
+    lampGlow: 2.2,
+    headlightGlow: 2.3,
+    windowGlow: 0.55,
+    envIntensity: 0.65,
   },
   dusk: {
     skyTop: 0x0e192f,
     skyHorizon: 0x354363,
     sunColor: 0xa4b8db,
-    sunIntensity: 0.42,
+    sunIntensity: 0.44,
     sunOffset: [-68, 24, -32],
     hemiSky: 0x283a61,
     hemiGround: 0x20222b,
-    hemiIntensity: 0.34,
+    hemiIntensity: 0.32,
     rimColor: 0x5c80b8,
-    rimIntensity: 0.48,
+    rimIntensity: 0.46,
     lampGlow: 4.5,
     headlightGlow: 4.2,
-    windowGlow: 0.62,
-    envIntensity: 0.34,
+    windowGlow: 1.45,
+    envIntensity: 0.32,
   },
 };
 
@@ -279,7 +280,9 @@ export class MegaCityEngine {
   private city: CityWorld;
   private traffic: TrafficSystem;
   private particles: ParticlePool;
+  private playerRoot = new THREE.Group();
   private playerRig: HumanoidRig;
+  private glbPlayer: GlbCharacterHandle | null = null;
   private playerAnim = new CharacterAnimator();
   private controller = new PlayerController();
   private pedestrians: PedestrianAgent[] = [];
@@ -309,6 +312,14 @@ export class MegaCityEngine {
   private craftingProductId: ProductId = 'stool';
   private craftElapsed = 0;
   private timeOfDay: TimeOfDay = 'morning';
+  private lightingSettled = true;
+  private shadowFrameCounter = 0;
+  private lastShadowX = Number.NaN;
+  private lastShadowZ = Number.NaN;
+  private lastBeaconLandmarkId: string | null = null;
+  private smoothedFrameMs = 16.7;
+  private slowFrameDuration = 0;
+  private dprThrottled = false;
   private mistTimer = 0;
   private toastMessage: string | null = null;
   private toastTimer = 0;
@@ -357,7 +368,9 @@ export class MegaCityEngine {
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 0.96;
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.shadowMap.type = THREE.PCFShadowMap;
+    this.renderer.shadowMap.autoUpdate = false;
+    this.renderer.shadowMap.needsUpdate = true;
     this.renderer.domElement.style.display = 'block';
     this.renderer.domElement.style.width = '100%';
     this.renderer.domElement.style.height = '100%';
@@ -404,7 +417,7 @@ export class MegaCityEngine {
     this.sunLight.position.set(58, 88, 64);
     this.sunLight.shadow.bias = -0.00045;
     this.sunLight.shadow.normalBias = 0.028;
-    this.sunLight.shadow.radius = 2.5;
+    this.sunLight.shadow.radius = 1.5;
     this.scene.add(this.sunLight);
     this.scene.add(this.sunLight.target);
 
@@ -456,21 +469,38 @@ export class MegaCityEngine {
     this.scene.add(this.contractBeacon);
     this.syncContractBeaconPosition(0);
 
-    // Prepare tower materials for subtle dusk window glow
-    const warmWindowTint = new THREE.Color(0xffdfa6);
-    this.mats.glassTowerCool.emissive.copy(warmWindowTint);
-    this.mats.glassTowerWarm.emissive.copy(warmWindowTint);
-    this.mats.glassTowerBronze.emissive.copy(warmWindowTint);
+    // Tower dusk emissiveMaps carry their own warm amber & cool office pane tints
+    this.mats.glassTowerCool.emissive.setHex(0xffffff);
+    this.mats.glassTowerWarm.emissive.setHex(0xffffff);
+    this.mats.glassTowerBronze.emissive.setHex(0xffffff);
     this.mats.glassTowerCool.emissiveIntensity = 0;
     this.mats.glassTowerWarm.emissiveIntensity = 0;
     this.mats.glassTowerBronze.emissiveIntensity = 0;
 
-    // 9. Articulated Player Character
+    // 9. Articulated Player Character (instant procedural fallback + async Mixamo GLB swap)
     this.playerRig = buildHumanoidCharacter(this.mats, PLAYER_APPEARANCE);
-    this.scene.add(this.playerRig.root);
+    this.playerRoot.add(this.playerRig.root);
+    this.scene.add(this.playerRoot);
     this.controller.reset(CITY_SPAWN.x, CITY_SPAWN.z, CITY_SPAWN.yaw);
-    this.playerRig.root.position.set(this.controller.x, this.controller.y, this.controller.z);
-    this.playerRig.root.rotation.y = this.controller.yaw;
+    this.playerRoot.position.set(this.controller.x, this.controller.y, this.controller.z);
+    this.playerRoot.rotation.y = this.controller.yaw;
+
+    void loadGlbCharacter(this.mats)
+      .then((handle) => {
+        if (this.disposed) {
+          handle.dispose();
+          return;
+        }
+        this.glbPlayer = handle;
+        this.playerRoot.add(handle.root);
+        this.playerRig.root.visible = false;
+        if (this.renderer.shadowMap.enabled) {
+          this.renderer.shadowMap.needsUpdate = true;
+        }
+      })
+      .catch(() => {
+        // Keep upgraded procedural rig if GLB fails to load
+      });
 
     // 10. Sidewalk NPC Pedestrians
     this.spawnPedestrians();
@@ -569,9 +599,15 @@ export class MegaCityEngine {
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
     const profile = QUALITY_PROFILES[this.resolvedQuality];
-    const dpr = this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, profile.maxPixelRatio);
+    const dpr =
+      this.isSoftwareGl || this.dprThrottled
+        ? 1
+        : Math.min(window.devicePixelRatio || 1, profile.maxPixelRatio);
     this.renderer.setPixelRatio(dpr);
     this.renderer.setSize(w, h, false);
+    if (this.phase === 'paused' && !this.webglLost) {
+      this.renderer.render(this.scene, this.camera);
+    }
   }
 
   applyQualityPreset(preset: QualityPreset): void {
@@ -581,13 +617,12 @@ export class MegaCityEngine {
       isTouchDevice: this.isTouchDevice,
       hardwareCores: navigator.hardwareConcurrency || 4,
     });
-    const profile = QUALITY_PROFILES[this.resolvedQuality];
-    const dpr = this.isSoftwareGl
-      ? 1
-      : Math.min(window.devicePixelRatio || 1, profile.maxPixelRatio);
-    this.renderer.setPixelRatio(dpr);
+    this.dprThrottled = false;
+    this.slowFrameDuration = 0;
+    this.smoothedFrameMs = 16.7;
     this.handleResize();
 
+    const profile = QUALITY_PROFILES[this.resolvedQuality];
     const useShadows = profile.shadows && !this.isSoftwareGl;
     this.renderer.shadowMap.enabled = useShadows;
     this.sunLight.castShadow = useShadows;
@@ -603,6 +638,9 @@ export class MegaCityEngine {
       this.sunLight.shadow.camera.updateProjectionMatrix();
       this.sunLight.shadow.map?.dispose();
       this.sunLight.shadow.map = null;
+      this.lastShadowX = Number.NaN;
+      this.lastShadowZ = Number.NaN;
+      this.renderer.shadowMap.needsUpdate = true;
     }
 
     this.fog.density = profile.fogDensity;
@@ -645,10 +683,15 @@ export class MegaCityEngine {
   resetPlayerPosition(): void {
     this.cancelCrafting(false);
     this.controller.reset(CITY_SPAWN.x, CITY_SPAWN.z, CITY_SPAWN.yaw);
-    this.playerRig.root.position.set(this.controller.x, this.controller.y, this.controller.z);
-    this.playerRig.root.rotation.y = this.controller.yaw;
+    this.playerRoot.position.set(this.controller.x, this.controller.y, this.controller.z);
+    this.playerRoot.rotation.y = this.controller.yaw;
     this.controller.updateCamera(0.016, this.camera, true, this.reducedMotion);
     this.emitHud();
+  }
+
+  private triggerPlayerInteractAnim(): void {
+    this.playerAnim.triggerInteract();
+    this.glbPlayer?.triggerInteract();
   }
 
   private saveCraftState(): void {
@@ -683,6 +726,7 @@ export class MegaCityEngine {
   }
 
   private applyTimeOfDayLighting(dt: number, snap = false): void {
+    if (this.lightingSettled && !snap) return;
     const p = TIME_PALETTES[this.timeOfDay];
     const lambda = snap ? 100 : 7.5;
     const k = snap ? 1 : 1 - Math.exp(-lambda * dt);
@@ -719,6 +763,70 @@ export class MegaCityEngine {
     this.mats.glassTowerCool.emissiveIntensity = dampValue(this.mats.glassTowerCool.emissiveIntensity, p.windowGlow, lambda, dt);
     this.mats.glassTowerWarm.emissiveIntensity = dampValue(this.mats.glassTowerWarm.emissiveIntensity, p.windowGlow, lambda, dt);
     this.mats.glassTowerBronze.emissiveIntensity = dampValue(this.mats.glassTowerBronze.emissiveIntensity, p.windowGlow, lambda, dt);
+    const targetFountainGlow = this.timeOfDay === 'dusk' ? 2.4 : this.timeOfDay === 'golden' ? 0.95 : 0.25;
+    this.mats.fountainGlow.emissiveIntensity = dampValue(this.mats.fountainGlow.emissiveIntensity, targetFountainGlow, lambda, dt);
+
+    const converged =
+      snap ||
+      (Math.abs(this.sunLight.intensity - p.sunIntensity) < 0.008 &&
+        Math.abs(this.scene.environmentIntensity - p.envIntensity) < 0.008 &&
+        Math.abs(this.mats.lampGlow.emissiveIntensity - p.lampGlow) < 0.02);
+    if (converged) {
+      this.skyUniforms.uTopColor.value.setHex(p.skyTop);
+      this.skyUniforms.uHorizonColor.value.setHex(p.skyHorizon);
+      (this.scene.background as THREE.Color).setHex(p.skyHorizon);
+      this.fog.color.setHex(p.skyHorizon);
+      this.skyUniforms.uSunDir.value.set(p.sunOffset[0], p.sunOffset[1], p.sunOffset[2]).normalize();
+      this.sunLight.color.setHex(p.sunColor);
+      this.sunLight.intensity = p.sunIntensity;
+      this.hemiLight.color.setHex(p.hemiSky);
+      this.hemiLight.groundColor.setHex(p.hemiGround);
+      this.hemiLight.intensity = p.hemiIntensity;
+      this.rimLight.color.setHex(p.rimColor);
+      this.rimLight.intensity = p.rimIntensity;
+      this.scene.environmentIntensity = p.envIntensity;
+      this.mats.lampGlow.emissiveIntensity = p.lampGlow;
+      this.mats.headlightGlow.emissiveIntensity = p.headlightGlow;
+      this.mats.glassTowerCool.emissiveIntensity = p.windowGlow;
+      this.mats.glassTowerWarm.emissiveIntensity = p.windowGlow;
+      this.mats.glassTowerBronze.emissiveIntensity = p.windowGlow;
+      this.mats.fountainGlow.emissiveIntensity = targetFountainGlow;
+      this.lightingSettled = true;
+      if (this.renderer.shadowMap.enabled) {
+        this.renderer.shadowMap.needsUpdate = true;
+      }
+    }
+  }
+
+  private updateFountainEffects(dt: number): void {
+    // Scroll water normal ripples gently across basin surfaces
+    if (this.mats.water.normalMap) {
+      this.mats.water.normalMap.offset.x = (this.mats.water.normalMap.offset.x + dt * 0.06) % 1;
+      this.mats.water.normalMap.offset.y = (this.mats.water.normalMap.offset.y + dt * 0.04) % 1;
+    }
+    // Scroll overflowing 360° waterfall curtain downward
+    if (this.mats.waterfallFoam.map) {
+      this.mats.waterfallFoam.map.offset.y = (this.mats.waterfallFoam.map.offset.y + dt * 0.65) % 1;
+    }
+    // Scroll central foaming geyser upward
+    if (this.mats.fountainPlume.map) {
+      this.mats.fountainPlume.map.offset.y = (this.mats.fountainPlume.map.offset.y - dt * 0.95 + 1) % 1;
+    }
+    // Gentle vertical breathing pulse on central geyser layers
+    for (let i = 0; i < this.city.waterPlumes.length; i++) {
+      const pl = this.city.waterPlumes[i];
+      pl.scale.y = 0.95 + Math.sin(this.elapsed * 4.8 + i * 0.85) * 0.08;
+    }
+    // Concentric expanding surface ripples on the pool
+    for (let i = 0; i < this.city.waterRipples.length; i++) {
+      const rip = this.city.waterRipples[i];
+      const basePhase = Number(rip.userData.ripplePhase ?? 0);
+      const phase = (this.elapsed * 0.34 + basePhase) % 1;
+      const sc = 0.96 + phase * 1.18;
+      rip.scale.set(sc, sc, 1);
+      const mat = rip.material as THREE.MeshBasicMaterial;
+      mat.opacity = (1 - phase) * 0.44;
+    }
   }
 
   cycleTimeOfDay(): TimeOfDay {
@@ -726,6 +834,17 @@ export class MegaCityEngine {
     this.audio.playClick();
     const idx = TIME_ORDER.indexOf(this.timeOfDay);
     this.timeOfDay = TIME_ORDER[(idx + 1) % TIME_ORDER.length];
+    this.lightingSettled = false;
+    this.lastShadowX = Number.NaN;
+    this.lastShadowZ = Number.NaN;
+    const p = TIME_PALETTES[this.timeOfDay];
+    if (this.phase === 'title') {
+      this.sunLight.position.set(p.sunOffset[0], p.sunOffset[1], p.sunOffset[2]);
+      this.sunLight.target.position.set(0, 0, 0);
+    }
+    if (this.renderer.shadowMap.enabled) {
+      this.renderer.shadowMap.needsUpdate = true;
+    }
     const labels: Record<TimeOfDay, string> = {
       morning: 'Morning Daylight',
       golden: 'Golden Hour',
@@ -746,7 +865,7 @@ export class MegaCityEngine {
     }
     this.craftState = res.state;
     this.saveCraftState();
-    this.playerAnim.triggerInteract();
+    this.triggerPlayerInteractAnim();
     this.audio.playWoodPickup();
     this.particles.emitBurst(this.controller.x, this.controller.y + 1.1, this.controller.z, 8, {
       colorHex: 0xc29258,
@@ -768,7 +887,7 @@ export class MegaCityEngine {
     }
     this.craftState = res.state;
     this.saveCraftState();
-    this.playerAnim.triggerInteract();
+    this.triggerPlayerInteractAnim();
     this.audio.playWoodPickup();
     this.particles.emitBurst(this.controller.x, this.controller.y + 1.1, this.controller.z, 9, {
       colorHex: 0xbac7d4,
@@ -793,9 +912,10 @@ export class MegaCityEngine {
     this.craftingProductId = productId;
     this.craftElapsed = 0;
     this.playerAnim.resetWorkCycle();
+    this.glbPlayer?.resetWorkCycle();
     this.controller.clearHeldInputs();
     this.controller.yaw = -Math.PI * 0.5;
-    this.playerRig.root.rotation.y = this.controller.yaw;
+    this.playerRoot.rotation.y = this.controller.yaw;
     this.showToast(
       `Crafting ${PRODUCTS[productId].name}… Move to cancel`,
       getCraftDuration(this.craftState, productId),
@@ -813,6 +933,7 @@ export class MegaCityEngine {
     this.isCrafting = false;
     this.craftElapsed = 0;
     this.playerAnim.resetWorkCycle();
+    this.glbPlayer?.resetWorkCycle();
     if (showFeedback) {
       this.showToast('Crafting cancelled — materials kept.');
     }
@@ -829,7 +950,7 @@ export class MegaCityEngine {
     }
     this.craftState = res.state;
     this.saveCraftState();
-    this.playerAnim.triggerInteract();
+    this.triggerPlayerInteractAnim();
     this.audio.playCoin();
     this.particles.emitBurst(this.controller.x, this.controller.y + 1.4, this.controller.z, 14, {
       colorHex: 0xf4c462,
@@ -858,7 +979,7 @@ export class MegaCityEngine {
     }
     this.craftState = res.state;
     this.saveCraftState();
-    this.playerAnim.triggerInteract();
+    this.triggerPlayerInteractAnim();
     this.audio.playContractComplete();
     this.syncContractBeaconPosition(this.elapsed);
     this.particles.emitBurst(this.controller.x, this.controller.y + 1.5, this.controller.z, 22, {
@@ -883,7 +1004,7 @@ export class MegaCityEngine {
     }
     this.craftState = res.state;
     this.saveCraftState();
-    this.playerAnim.triggerInteract();
+    this.triggerPlayerInteractAnim();
     this.audio.playUpgrade();
     this.particles.emitBurst(this.controller.x, this.controller.y + 1.5, this.controller.z, 20, {
       colorHex: 0x61c4d9,
@@ -990,6 +1111,7 @@ export class MegaCityEngine {
     const dt = Math.min(Math.max(rawDt, 0.001), 0.05);
 
     if (!this.webglLost) {
+      this.shadowFrameCounter++;
       if (this.phase === 'title') {
         this.elapsed += dt;
         this.skyUniforms.uTime.value = this.elapsed;
@@ -998,11 +1120,15 @@ export class MegaCityEngine {
         this.updatePedestrians(dt);
         this.particles.update(dt);
         this.syncContractBeaconPosition(this.elapsed);
-        this.playerAnim.update(this.playerRig, dt, 0, false, 0, 'idle');
+        if (this.glbPlayer) {
+          this.glbPlayer.update(dt, 0, false, 'idle');
+        } else {
+          this.playerAnim.update(this.playerRig, dt, 0, false, 0, 'idle');
+        }
         this.updateTitleCamera(this.elapsed);
-        for (let i = 0; i < this.city.waterPlumes.length; i++) {
-          const pl = this.city.waterPlumes[i];
-          pl.scale.y = 0.94 + Math.sin(this.elapsed * 4.2 + i * 0.7) * 0.12;
+        this.updateFountainEffects(dt);
+        if (this.renderer.shadowMap.enabled && (!this.lightingSettled || this.shadowFrameCounter % 4 === 0)) {
+          this.renderer.shadowMap.needsUpdate = true;
         }
       } else if (this.phase === 'playing') {
         this.elapsed += dt;
@@ -1024,7 +1150,9 @@ export class MegaCityEngine {
           this.controller.speed = 0;
           this.controller.forwardAccel = 0;
           this.controller.updateCamera(dt, this.camera, false, this.reducedMotion);
-          const animEv = this.playerAnim.update(this.playerRig, dt, 0, false, 0, 'work', 0);
+          const animEv = this.glbPlayer
+            ? this.glbPlayer.update(dt, 0, false, 'work')
+            : this.playerAnim.update(this.playerRig, dt, 0, false, 0, 'work', 0);
           if (animEv.hammerHit) {
             this.audio.playHammerTap();
             this.particles.emitBurst(this.controller.x - 0.6, this.controller.y + 0.95, this.controller.z, 6, {
@@ -1043,6 +1171,7 @@ export class MegaCityEngine {
             this.isCrafting = false;
             this.craftElapsed = 0;
             this.playerAnim.resetWorkCycle();
+            this.glbPlayer?.resetWorkCycle();
             const res = completeCraftProduct(this.craftState, finishedId);
             if (res.changed) {
               const p = PRODUCTS[finishedId];
@@ -1062,48 +1191,74 @@ export class MegaCityEngine {
             this.emitHud();
           }
         } else {
-          this.controller.updateSimulation(dt, this.city.colliders, this.playerRig.root);
+          this.controller.updateSimulation(
+            dt,
+            this.city.colliders,
+            this.playerRoot,
+            this.traffic.getColliders(),
+          );
           this.controller.updateCamera(dt, this.camera, false, this.reducedMotion);
 
-          const animEv = this.playerAnim.update(
-            this.playerRig,
-            dt,
-            this.controller.speed,
-            this.controller.running,
-            this.controller.turnRate,
-            undefined,
-            this.controller.forwardAccel,
-          );
+          const animEv = this.glbPlayer
+            ? this.glbPlayer.update(dt, this.controller.speed, this.controller.running)
+            : this.playerAnim.update(
+                this.playerRig,
+                dt,
+                this.controller.speed,
+                this.controller.running,
+                this.controller.turnRate,
+                undefined,
+                this.controller.forwardAccel,
+              );
           if (animEv.stepHit) this.audio.playFootstep(this.controller.running);
         }
 
         this.traffic.update(dt);
         this.updatePedestrians(dt);
 
-        // Ambient fountain mist sparkles
+        // Ambient fountain crest mist sparkles (only when within 55m of Civic Plaza fountain)
         this.mistTimer += dt;
-        if (this.mistTimer >= 0.45) {
+        const distToPlazaSq =
+          this.controller.x * this.controller.x + this.controller.z * this.controller.z;
+        if (this.mistTimer >= 0.36) {
           this.mistTimer = 0;
-          this.particles.emitBurst(0, 2.8, 0, 2, {
-            colorHex: 0xdff2fa,
-            speed: 0.85,
-            upBias: 1.5,
-            spread: 0.9,
-            gravity: -2.2,
-            scale: 0.6,
-            life: 0.95,
-          });
+          if (distToPlazaSq < 55 * 55) {
+            this.particles.emitBurst(0, 4.9, 0, 2, {
+              colorHex: 0xecf8ff,
+              speed: 1.05,
+              upBias: 1.65,
+              spread: 0.65,
+              gravity: -3.2,
+              scale: 0.7,
+              life: 0.9,
+            });
+          }
         }
         this.particles.update(dt);
 
-        // Keep directional shadow frustum anchored tightly around player using active time-of-day angle
+        // Snap directional shadow frustum to a 2m grid and throttle shadow redraws
         const pal = TIME_PALETTES[this.timeOfDay];
-        this.sunLight.position.set(
-          this.controller.x + pal.sunOffset[0],
-          pal.sunOffset[1],
-          this.controller.z + pal.sunOffset[2],
-        );
-        this.sunLight.target.position.set(this.controller.x, 0, this.controller.z);
+        const snapX = Math.round(this.controller.x * 0.5) * 2;
+        const snapZ = Math.round(this.controller.z * 0.5) * 2;
+        const shadowMoved =
+          !(Math.abs(snapX - this.lastShadowX) < 2) ||
+          !(Math.abs(snapZ - this.lastShadowZ) < 2);
+        if (shadowMoved || !this.lightingSettled) {
+          this.sunLight.position.set(
+            snapX + pal.sunOffset[0],
+            pal.sunOffset[1],
+            snapZ + pal.sunOffset[2],
+          );
+          this.sunLight.target.position.set(snapX, 0, snapZ);
+        }
+        if (
+          this.renderer.shadowMap.enabled &&
+          (shadowMoved || !this.lightingSettled || this.shadowFrameCounter % 3 === 0)
+        ) {
+          this.lastShadowX = snapX;
+          this.lastShadowZ = snapZ;
+          this.renderer.shadowMap.needsUpdate = true;
+        }
 
         // Update chunk streaming around player
         const profile = QUALITY_PROFILES[this.resolvedQuality];
@@ -1113,38 +1268,58 @@ export class MegaCityEngine {
           profile.chunkRadius,
         );
 
-        // Animate fountain plume & arched jets gently
-        for (let i = 0; i < this.city.waterPlumes.length; i++) {
-          const pl = this.city.waterPlumes[i];
-          pl.scale.y = 0.94 + Math.sin(this.elapsed * 4.2 + i * 0.7) * 0.12;
-        }
+        // Animate fountain ripples, overflow waterfall curtain, and aerated plume
+        this.updateFountainEffects(dt);
 
         // Rotating contract beacon & grounded nearest-landmark ring
         this.syncContractBeaconPosition(this.elapsed);
         const near = findNearestLandmark(this.controller.x, this.controller.z, LANDMARKS);
         if (near) {
           this.beaconRing.visible = true;
-          this.beaconRing.position.set(near.landmark.x, WORLD_CONFIG.sidewalkHeight + 0.04, near.landmark.z);
-          (this.beaconRing.material as THREE.MeshBasicMaterial).color.set(near.landmark.accentHex);
+          if (this.lastBeaconLandmarkId !== near.landmark.id) {
+            this.lastBeaconLandmarkId = near.landmark.id;
+            this.beaconRing.position.set(near.landmark.x, WORLD_CONFIG.sidewalkHeight + 0.04, near.landmark.z);
+            (this.beaconRing.material as THREE.MeshBasicMaterial).color.set(near.landmark.accentHex);
+          }
           const s = 1 + Math.sin(this.elapsed * 3.0) * 0.08;
           this.beaconRing.scale.set(s, 1, s);
         } else {
           this.beaconRing.visible = false;
+          this.lastBeaconLandmarkId = null;
         }
 
         if (this.controller.consumeInteract() && near) {
-          this.playerAnim.triggerInteract();
+          this.triggerPlayerInteractAnim();
           this.audio.playInteract();
           this.onInteractLandmark(near.landmark);
         }
+
+        // Adaptive DPR guard: step pixel ratio down to 1 if sustained frame time exceeds ~28 FPS
+        if (!this.isSoftwareGl && !this.dprThrottled && this.renderer.getPixelRatio() > 1) {
+          const clampedMs = Math.min(100, Math.max(1, rawDt * 1000));
+          this.smoothedFrameMs = this.smoothedFrameMs * 0.95 + clampedMs * 0.05;
+          if (this.smoothedFrameMs > 36) {
+            this.slowFrameDuration += dt;
+            if (this.slowFrameDuration >= 2.0) {
+              this.dprThrottled = true;
+              this.handleResize();
+            }
+          } else {
+            this.slowFrameDuration = Math.max(0, this.slowFrameDuration - dt * 0.5);
+          }
+        }
+      } else if (this.phase === 'paused' && !this.lightingSettled) {
+        this.applyTimeOfDayLighting(dt);
       }
 
-      this.renderer.render(this.scene, this.camera);
+      if (this.phase !== 'paused' || !this.lightingSettled) {
+        this.renderer.render(this.scene, this.camera);
+      }
     }
 
-    // Throttle React HUD updates to <= 10 Hz
+    // Throttle React HUD updates to <= 8 Hz
     this.hudEmitTimer += dt;
-    if (this.hudEmitTimer >= 0.1) {
+    if (this.hudEmitTimer >= 0.125) {
       this.hudEmitTimer = 0;
       this.emitHud();
     }
@@ -1210,6 +1385,7 @@ export class MegaCityEngine {
     this.city.dispose();
     this.traffic.dispose();
     this.particles.dispose();
+    this.glbPlayer?.dispose();
     this.playerRig.dispose();
     for (const p of this.pedestrians) p.rig.dispose();
     this.mats.dispose();

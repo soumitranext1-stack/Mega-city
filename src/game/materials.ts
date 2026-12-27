@@ -4,8 +4,10 @@ import { type ProceduralTextureSet } from './textures';
 export interface CityMaterials {
   asphalt: THREE.MeshStandardMaterial;
   roadStripe: THREE.MeshStandardMaterial;
+  roadYellow: THREE.MeshStandardMaterial;
   tactileYellow: THREE.MeshStandardMaterial;
   sidewalk: THREE.MeshStandardMaterial;
+  promenade: THREE.MeshStandardMaterial;
   granite: THREE.MeshStandardMaterial;
   curb: THREE.MeshStandardMaterial;
   concrete: THREE.MeshStandardMaterial;
@@ -13,7 +15,7 @@ export interface CityMaterials {
   glassTowerCool: THREE.MeshStandardMaterial;
   glassTowerWarm: THREE.MeshStandardMaterial;
   glassTowerBronze: THREE.MeshStandardMaterial;
-  storeGlass: THREE.MeshPhysicalMaterial;
+  storeGlass: THREE.MeshStandardMaterial;
   brick: THREE.MeshStandardMaterial;
   brickDark: THREE.MeshStandardMaterial;
   stuccoLight: THREE.MeshStandardMaterial;
@@ -28,7 +30,11 @@ export interface CityMaterials {
   brass: THREE.MeshStandardMaterial;
   plasticSlate: THREE.MeshStandardMaterial;
   ceramicWhite: THREE.MeshStandardMaterial;
-  water: THREE.MeshPhysicalMaterial;
+  poolTile: THREE.MeshStandardMaterial;
+  water: THREE.MeshStandardMaterial;
+  waterfallFoam: THREE.MeshBasicMaterial;
+  fountainPlume: THREE.MeshBasicMaterial;
+  fountainGlow: THREE.MeshStandardMaterial;
   grass: THREE.MeshStandardMaterial;
   dirtSoil: THREE.MeshStandardMaterial;
   treeBark: THREE.MeshStandardMaterial;
@@ -66,38 +72,55 @@ export function createCityMaterials(
     return t;
   };
 
-  // Asphalt road maps (tiled cleanly along boulevard length)
-  const asphaltTile = cloneRepeat(tex.asphaltMap, 1, 6);
-  const asphaltNormTile = cloneRepeat(tex.asphaltNormal, 1, 6);
-  const asphaltRoughTile = cloneRepeat(tex.asphaltRough, 1, 6);
+  // Asphalt road maps (tiled proportionally along 13m x 248m boulevard length)
+  const asphaltTile = cloneRepeat(tex.asphaltMap, 2, 30);
+  const asphaltNormTile = cloneRepeat(tex.asphaltNormal, 2, 30);
+  const asphaltRoughTile = cloneRepeat(tex.asphaltRough, 2, 30);
 
-  // Sidewalk ashlar stone maps (~0.9m real-world slabs across 92m plaza)
-  const swTile = cloneRepeat(tex.sidewalkMap, 22, 22);
-  const swNormTile = cloneRepeat(tex.sidewalkNormal, 22, 22);
-  const swAOTile = cloneRepeat(tex.sidewalkAO, 22, 22);
-  const swRoughTile = cloneRepeat(tex.sidewalkRough, 22, 22);
+  // Sidewalk ashlar stone maps (~0.8m real-world slabs across 92m plaza)
+  const swTile = cloneRepeat(tex.sidewalkMap, 28, 28);
+  const swNormTile = cloneRepeat(tex.sidewalkNormal, 28, 28);
+  const swAOTile = cloneRepeat(tex.sidewalkAO, 28, 28);
+  const swRoughTile = cloneRepeat(tex.sidewalkRough, 28, 28);
 
-  // Grass maps
-  const grassTile = cloneRepeat(tex.grassMap, 5, 5);
-  const grassNormTile = cloneRepeat(tex.grassNormal, 5, 5);
+  // Clean sandstone promenade maps (used with per-runner repeats in cityBuilder)
+  const grassTile = cloneRepeat(tex.grassMap, 6, 6);
+  const grassNormTile = cloneRepeat(tex.grassNormal, 6, 6);
+
+  // Animated water normal & scrolling waterfall foam clones
+  const waterNormTile = cloneRepeat(tex.waterNormal, 3, 3);
+  const foamTile = cloneRepeat(tex.foamMap, 4, 1);
+  const plumeTile = cloneRepeat(tex.foamMap, 2, 1);
 
   const asphalt = reg(
     new THREE.MeshStandardMaterial({
       color: 0xffffff,
       map: asphaltTile,
       normalMap: asphaltNormTile,
-      normalScale: new THREE.Vector2(0.85, 0.85),
+      normalScale: new THREE.Vector2(1.35, 1.35),
       roughnessMap: asphaltRoughTile,
-      roughness: 0.96,
+      roughness: 0.92,
       metalness: 0.04,
-      envMapIntensity: 0.42,
+      envMapIntensity: 0.48,
     }),
   );
 
   const roadStripe = reg(
     new THREE.MeshStandardMaterial({
       color: 0xd9d5ca,
-      roughness: 0.86,
+      roughness: 0.84,
+      metalness: 0.0,
+      envMapIntensity: 0.25,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
+    }),
+  );
+
+  const roadYellow = reg(
+    new THREE.MeshStandardMaterial({
+      color: 0xc99c2e,
+      roughness: 0.82,
       metalness: 0.0,
       envMapIntensity: 0.25,
       polygonOffset: true,
@@ -123,11 +146,25 @@ export function createCityMaterials(
       color: 0xffffff,
       map: swTile,
       normalMap: swNormTile,
-      normalScale: new THREE.Vector2(0.95, 0.95),
+      normalScale: new THREE.Vector2(1.25, 1.25),
       aoMap: swAOTile,
-      aoMapIntensity: 0.72,
+      aoMapIntensity: 0.78,
       roughnessMap: swRoughTile,
-      roughness: 0.92,
+      roughness: 0.9,
+      metalness: 0.0,
+      envMapIntensity: 0.28,
+    }),
+  );
+
+  const promenade = reg(
+    new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      map: tex.promenadeMap,
+      normalMap: tex.promenadeNormal,
+      normalScale: new THREE.Vector2(1.1, 1.1),
+      aoMap: tex.promenadeAO,
+      aoMapIntensity: 0.65,
+      roughness: 0.86,
       metalness: 0.0,
       envMapIntensity: 0.3,
     }),
@@ -189,9 +226,12 @@ export function createCityMaterials(
       color: 0xffffff,
       map: tex.glassMap,
       normalMap: tex.glassNormal,
-      normalScale: new THREE.Vector2(0.95, 0.95),
+      normalScale: new THREE.Vector2(1.05, 1.05),
       roughnessMap: tex.glassRough,
       metalnessMap: tex.glassMetal,
+      emissive: 0xffffff,
+      emissiveMap: tex.glassEmissive,
+      emissiveIntensity: 0,
       roughness: 1.0,
       metalness: 0.86,
       envMapIntensity: 1.45,
@@ -203,9 +243,12 @@ export function createCityMaterials(
       color: 0xffffff,
       map: tex.glassWarmMap,
       normalMap: tex.glassNormal,
-      normalScale: new THREE.Vector2(0.95, 0.95),
+      normalScale: new THREE.Vector2(1.05, 1.05),
       roughnessMap: tex.glassRough,
       metalnessMap: tex.glassMetal,
+      emissive: 0xffffff,
+      emissiveMap: tex.glassWarmEmissive,
+      emissiveIntensity: 0,
       roughness: 1.0,
       metalness: 0.82,
       envMapIntensity: 1.38,
@@ -217,9 +260,12 @@ export function createCityMaterials(
       color: 0xffffff,
       map: tex.glassBronzeMap,
       normalMap: tex.glassNormal,
-      normalScale: new THREE.Vector2(0.95, 0.95),
+      normalScale: new THREE.Vector2(1.05, 1.05),
       roughnessMap: tex.glassRough,
       metalnessMap: tex.glassMetal,
+      emissive: 0xffffff,
+      emissiveMap: tex.glassBronzeEmissive,
+      emissiveIntensity: 0,
       roughness: 1.0,
       metalness: 0.85,
       envMapIntensity: 1.4,
@@ -227,16 +273,14 @@ export function createCityMaterials(
   );
 
   const storeGlass = reg(
-    new THREE.MeshPhysicalMaterial({
+    new THREE.MeshStandardMaterial({
       color: 0x7da6bd,
       roughness: 0.08,
-      metalness: 0.22,
-      clearcoat: 1.0,
-      clearcoatRoughness: 0.06,
+      metalness: 0.28,
       transparent: true,
-      opacity: isSoftwareGl ? 0.46 : 0.38,
+      opacity: isSoftwareGl ? 0.46 : 0.4,
       depthWrite: false,
-      envMapIntensity: 1.5,
+      envMapIntensity: 1.35,
     }),
   );
 
@@ -270,19 +314,25 @@ export function createCityMaterials(
 
   const stuccoLight = reg(
     new THREE.MeshStandardMaterial({
-      color: 0xd6cfc3,
-      roughness: 0.88,
+      color: 0xe6dfd3,
+      map: tex.stuccoMap,
+      normalMap: tex.stuccoNormal,
+      normalScale: new THREE.Vector2(0.7, 0.7),
+      roughness: 0.9,
       metalness: 0.0,
-      envMapIntensity: 0.3,
+      envMapIntensity: 0.28,
     }),
   );
 
   const stuccoSand = reg(
     new THREE.MeshStandardMaterial({
-      color: 0xc8b59b,
-      roughness: 0.88,
+      color: 0xd4be9f,
+      map: tex.stuccoMap,
+      normalMap: tex.stuccoNormal,
+      normalScale: new THREE.Vector2(0.7, 0.7),
+      roughness: 0.9,
       metalness: 0.0,
-      envMapIntensity: 0.3,
+      envMapIntensity: 0.28,
     }),
   );
 
@@ -380,16 +430,59 @@ export function createCityMaterials(
     }),
   );
 
+  const poolTile = reg(
+    new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      map: tex.poolTileMap,
+      roughness: 0.34,
+      metalness: 0.08,
+      envMapIntensity: 0.55,
+    }),
+  );
+
   const water = reg(
-    new THREE.MeshPhysicalMaterial({
-      color: 0x2f7d99,
-      roughness: 0.06,
-      metalness: 0.14,
-      clearcoat: 1.0,
-      clearcoatRoughness: 0.04,
+    new THREE.MeshStandardMaterial({
+      color: 0x3b96b3,
+      normalMap: waterNormTile,
+      normalScale: new THREE.Vector2(0.55, 0.55),
+      roughness: 0.1,
+      metalness: 0.22,
       transparent: true,
-      opacity: 0.84,
-      envMapIntensity: 1.65,
+      opacity: 0.68,
+      envMapIntensity: 1.55,
+    }),
+  );
+
+  const waterfallFoam = reg(
+    new THREE.MeshBasicMaterial({
+      color: 0xf4fbff,
+      map: foamTile,
+      transparent: true,
+      opacity: 0.72,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    }),
+  );
+
+  const fountainPlume = reg(
+    new THREE.MeshBasicMaterial({
+      color: 0xf0f9ff,
+      map: plumeTile,
+      transparent: true,
+      opacity: 0.78,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    }),
+  );
+
+  const fountainGlow = reg(
+    new THREE.MeshStandardMaterial({
+      color: 0x9ce8f5,
+      emissive: 0x52c8e0,
+      emissiveIntensity: 0.25,
+      roughness: 0.2,
+      transparent: true,
+      opacity: 0.85,
     }),
   );
 
@@ -516,8 +609,10 @@ export function createCityMaterials(
   return {
     asphalt,
     roadStripe,
+    roadYellow,
     tactileYellow,
     sidewalk,
+    promenade,
     granite,
     curb,
     concrete,
@@ -540,7 +635,11 @@ export function createCityMaterials(
     brass,
     plasticSlate,
     ceramicWhite,
+    poolTile,
     water,
+    waterfallFoam,
+    fountainPlume,
+    fountainGlow,
     grass,
     dirtSoil,
     treeBark,

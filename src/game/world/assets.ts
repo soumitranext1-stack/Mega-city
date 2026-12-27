@@ -607,132 +607,182 @@ export function buildWarehouse(mats: CityMaterials): THREE.Group {
 }
 
 /**
- * 7. Sculpted Multi-Tier Stone Fountain (Founder's Plaza centerpiece)
- * LatheGeometry carved coping rim, fluted pedestal column, elevated ceramic basin,
- * brass nozzle crown, and 8 arched shimmering water jets + central animated plume.
+ * 7. Grand Multi-Tier Civic Fountain (Founder's Plaza centerpiece)
+ * Carved stone coping basin, turquoise mosaic floor visible through animated rippled water,
+ * warm submerged accent light ring, fluted pedestal, wide upper bowl with 360° overflowing
+ * waterfall curtain, foaming splash collars, expanding surface ripples, and a lush tiered
+ * aerated vertical geyser column crowned by a lotus bronze nozzle.
  */
 export function buildFountain(mats: CityMaterials): THREE.Group {
   const g = new THREE.Group();
 
-  // Outer carved stone coping profile (LatheGeometry)
+  // Outer carved stone coping profile (LatheGeometry) with stepped granite plinth
+  const plinth = new THREE.Mesh(new THREE.CylinderGeometry(7.35, 7.5, 0.14, 40), mats.granite);
+  plinth.position.y = 0.07;
+  plinth.receiveShadow = true;
+  g.add(plinth);
+
   const copingPts = [
-    new THREE.Vector2(5.72, 0.0),
-    new THREE.Vector2(6.92, 0.0),
-    new THREE.Vector2(6.88, 0.22),
-    new THREE.Vector2(6.62, 0.36),
-    new THREE.Vector2(6.74, 0.62),
-    new THREE.Vector2(6.54, 0.78),
-    new THREE.Vector2(5.96, 0.78),
-    new THREE.Vector2(5.74, 0.62),
-    new THREE.Vector2(5.72, 0.0),
+    new THREE.Vector2(5.72, 0.1),
+    new THREE.Vector2(6.98, 0.1),
+    new THREE.Vector2(6.92, 0.34),
+    new THREE.Vector2(6.64, 0.48),
+    new THREE.Vector2(6.78, 0.72),
+    new THREE.Vector2(6.58, 0.88),
+    new THREE.Vector2(5.96, 0.88),
+    new THREE.Vector2(5.72, 0.7),
+    new THREE.Vector2(5.72, 0.1),
   ];
-  const outerRim = new THREE.Mesh(new THREE.LatheGeometry(copingPts, 36), mats.concreteWarm);
+  const outerRim = new THREE.Mesh(new THREE.LatheGeometry(copingPts, 40), mats.concreteWarm);
   outerRim.castShadow = true;
   outerRim.receiveShadow = true;
   g.add(outerRim);
 
-  // Dark granite inner floor + reflective water surface
-  const poolBase = new THREE.Mesh(new THREE.CylinderGeometry(5.82, 5.82, 0.2, 32), mats.granite);
+  // Turquoise mosaic tile pool floor visible under translucent rippled water
+  const poolBase = new THREE.Mesh(new THREE.CylinderGeometry(5.84, 5.84, 0.18, 36), mats.poolTile);
   poolBase.position.y = 0.24;
   poolBase.receiveShadow = true;
   g.add(poolBase);
 
-  const poolDisk = new THREE.Mesh(new THREE.CylinderGeometry(5.82, 5.82, 0.08, 36), mats.water);
-  poolDisk.position.y = 0.64;
+  // Warm/aqua submerged accent LED strip inside basin rim (glows beautifully at dusk)
+  const subLight = new THREE.Mesh(new THREE.TorusGeometry(5.55, 0.055, 8, 40), mats.fountainGlow);
+  subLight.rotation.x = Math.PI * 0.5;
+  subLight.position.y = 0.42;
+  g.add(subLight);
+
+  const poolDisk = new THREE.Mesh(new THREE.CylinderGeometry(5.82, 5.82, 0.06, 40), mats.water);
+  poolDisk.position.y = 0.72;
+  poolDisk.receiveShadow = true;
   g.add(poolDisk);
 
-  // Sculpted classical pedestal + bowl (LatheGeometry)
+  // Subtle concentric expanding surface ripple rings on the main pool
+  const rippleMat = new THREE.MeshBasicMaterial({
+    color: 0xeaf8ff,
+    transparent: true,
+    opacity: 0.42,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  });
+  for (let i = 0; i < 3; i++) {
+    const rip = new THREE.Mesh(new THREE.RingGeometry(2.35, 2.52, 36), rippleMat.clone());
+    rip.rotation.x = -Math.PI * 0.5;
+    rip.position.y = 0.76;
+    rip.userData.isWaterRipple = true;
+    rip.userData.ripplePhase = i / 3;
+    g.add(rip);
+  }
+
+  // Sculpted classical pedestal + broad upper stone basin (LatheGeometry)
   const pedPts = [
     new THREE.Vector2(0.0, 0.24),
-    new THREE.Vector2(1.48, 0.24),
-    new THREE.Vector2(1.36, 0.56),
-    new THREE.Vector2(0.95, 0.92),
-    new THREE.Vector2(0.76, 1.55),
-    new THREE.Vector2(1.08, 2.02),
-    new THREE.Vector2(0.84, 2.28),
-    new THREE.Vector2(0.0, 2.28),
+    new THREE.Vector2(1.58, 0.24),
+    new THREE.Vector2(1.42, 0.62),
+    new THREE.Vector2(0.92, 1.0),
+    new THREE.Vector2(0.74, 1.62),
+    new THREE.Vector2(1.06, 2.02),
+    new THREE.Vector2(0.86, 2.26),
+    new THREE.Vector2(0.0, 2.26),
   ];
-  const ped = new THREE.Mesh(new THREE.LatheGeometry(pedPts, 24), mats.concreteWarm);
+  const ped = new THREE.Mesh(new THREE.LatheGeometry(pedPts, 28), mats.concreteWarm);
   ped.castShadow = true;
   ped.receiveShadow = true;
   g.add(ped);
 
+  // Mid-height dark granite decorative band around pedestal
+  const pedBand = new THREE.Mesh(new THREE.TorusGeometry(0.8, 0.08, 8, 28), mats.granite);
+  pedBand.rotation.x = Math.PI * 0.5;
+  pedBand.position.y = 1.48;
+  g.add(pedBand);
+
+  // Wide scalloped upper basin
   const bowlPts = [
-    new THREE.Vector2(0.0, 2.18),
-    new THREE.Vector2(1.05, 2.2),
-    new THREE.Vector2(1.98, 2.48),
-    new THREE.Vector2(2.45, 2.74),
-    new THREE.Vector2(2.38, 2.92),
-    new THREE.Vector2(2.12, 2.86),
-    new THREE.Vector2(1.75, 2.66),
+    new THREE.Vector2(0.0, 2.12),
+    new THREE.Vector2(1.12, 2.16),
+    new THREE.Vector2(2.08, 2.48),
+    new THREE.Vector2(2.58, 2.74),
+    new THREE.Vector2(2.52, 2.94),
+    new THREE.Vector2(2.26, 2.9),
+    new THREE.Vector2(1.86, 2.66),
     new THREE.Vector2(0.0, 2.52),
   ];
-  const bowl = new THREE.Mesh(new THREE.LatheGeometry(bowlPts, 28), mats.ceramicWhite);
+  const bowl = new THREE.Mesh(new THREE.LatheGeometry(bowlPts, 32), mats.ceramicWhite);
   bowl.castShadow = true;
   bowl.receiveShadow = true;
   g.add(bowl);
 
-  const bowlWater = new THREE.Mesh(new THREE.CylinderGeometry(2.14, 2.14, 0.08, 24), mats.water);
-  bowlWater.position.y = 2.82;
+  const bowlWater = new THREE.Mesh(new THREE.CylinderGeometry(2.3, 2.3, 0.06, 32), mats.water);
+  bowlWater.position.y = 2.86;
   g.add(bowlWater);
 
-  // Brass finial crown & nozzle ring
-  const finial = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.34, 1.38, 14), mats.brass);
-  finial.position.y = 3.38;
-  finial.castShadow = true;
-  g.add(finial);
-  const nozzleRing = new THREE.Mesh(new THREE.TorusGeometry(0.42, 0.07, 8, 18), mats.brass);
+  // 360° overflowing translucent waterfall curtain cascading cleanly from bowl rim into main pool
+  const curtainPts = [
+    new THREE.Vector2(2.42, 2.86),
+    new THREE.Vector2(2.58, 2.66),
+    new THREE.Vector2(2.64, 2.2),
+    new THREE.Vector2(2.66, 1.45),
+    new THREE.Vector2(2.62, 0.72),
+  ];
+  const waterfallCurtain = new THREE.Mesh(
+    new THREE.LatheGeometry(curtainPts, 36),
+    mats.waterfallFoam,
+  );
+  waterfallCurtain.userData.isWaterCurtain = true;
+  g.add(waterfallCurtain);
+
+  // Soft frothy splash foam collar ring where the waterfall hits the main pool
+  const foamCollar = new THREE.Mesh(new THREE.TorusGeometry(2.62, 0.16, 10, 36), mats.fountainPlume);
+  foamCollar.rotation.x = Math.PI * 0.5;
+  foamCollar.scale.set(1, 1, 0.55);
+  foamCollar.position.y = 0.78;
+  g.add(foamCollar);
+
+  // Compact carved bronze lotus nozzle crown sitting cleanly in the upper basin
+  const nozzleBase = new THREE.Mesh(new THREE.CylinderGeometry(0.46, 0.62, 0.36, 16), mats.brass);
+  nozzleBase.position.y = 2.96;
+  nozzleBase.castShadow = true;
+  g.add(nozzleBase);
+  const nozzleRing = new THREE.Mesh(new THREE.TorusGeometry(0.56, 0.075, 10, 24), mats.brass);
   nozzleRing.rotation.x = Math.PI * 0.5;
-  nozzleRing.position.y = 2.96;
+  nozzleRing.position.y = 3.04;
   g.add(nozzleRing);
 
-  // 8 arched translucent water jets arcing gracefully from outer ring into pool
-  const jetMat = new THREE.MeshBasicMaterial({
-    color: 0xe6f6ff,
-    transparent: true,
-    opacity: 0.56,
-    depthWrite: false,
-  });
-  for (let i = 0; i < 8; i++) {
-    const ang = (i / 8) * Math.PI * 2;
-    const curve = new THREE.QuadraticBezierCurve3(
-      new THREE.Vector3(Math.cos(ang) * 5.2, 0.72, Math.sin(ang) * 5.2),
-      new THREE.Vector3(Math.cos(ang) * 3.1, 2.38, Math.sin(ang) * 3.1),
-      new THREE.Vector3(Math.cos(ang) * 1.45, 0.68, Math.sin(ang) * 1.45),
-    );
-    const jet = new THREE.Mesh(new THREE.TubeGeometry(curve, 12, 0.055, 6, false), jetMat);
-    jet.userData.isWaterPlume = true;
-    g.add(jet);
-  }
+  // Lush symmetric vertical aerated foaming geyser column (flared soft mist layers — zero hard ball tip!)
+  const innerCore = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.16, 0.3, 1.95, 16, 1, true),
+    mats.fountainPlume,
+  );
+  innerCore.position.y = 3.98;
+  innerCore.userData.isWaterPlume = true;
+  g.add(innerCore);
 
-  // Central delicate vertical jet + 6 cascading arched micro-streams from brass finial into upper basin
-  const innerJet = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.12, 1.35, 10), jetMat);
-  innerJet.position.y = 4.65;
-  innerJet.userData.isWaterPlume = true;
-  g.add(innerJet);
-  const jetCrest = new THREE.Mesh(new THREE.SphereGeometry(0.18, 10, 8), jetMat);
-  jetCrest.position.y = 5.3;
-  jetCrest.scale.set(1.15, 0.65, 1.15);
-  jetCrest.userData.isWaterPlume = true;
-  g.add(jetCrest);
+  const midVeil = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.42, 0.72, 1.75, 18, 1, true),
+    mats.waterfallFoam,
+  );
+  midVeil.position.y = 3.82;
+  midVeil.userData.isWaterPlume = true;
+  g.add(midVeil);
 
-  for (let i = 0; i < 6; i++) {
-    const ang = (i / 6) * Math.PI * 2 + 0.25;
-    const upperCurve = new THREE.QuadraticBezierCurve3(
-      new THREE.Vector3(Math.cos(ang) * 0.16, 4.0, Math.sin(ang) * 0.16),
-      new THREE.Vector3(Math.cos(ang) * 0.95, 4.55, Math.sin(ang) * 0.95),
-      new THREE.Vector3(Math.cos(ang) * 1.65, 2.86, Math.sin(ang) * 1.65),
-    );
-    const uJet = new THREE.Mesh(new THREE.TubeGeometry(upperCurve, 10, 0.036, 5, false), jetMat);
-    uJet.userData.isWaterPlume = true;
-    g.add(uJet);
-  }
+  const outerCrown = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.75, 1.38, 1.32, 22, 1, true),
+    mats.waterfallFoam,
+  );
+  outerCrown.position.y = 3.55;
+  outerCrown.userData.isWaterPlume = true;
+  g.add(outerCrown);
 
-  const splashRing = new THREE.Mesh(new THREE.RingGeometry(0.95, 1.55, 24), jetMat);
-  splashRing.rotation.x = -Math.PI * 0.5;
-  splashRing.position.y = 0.7;
-  splashRing.userData.isWaterPlume = true;
-  g.add(splashRing);
+  // Soft aerated mist foam cap where the central geyser peaks and falls back
+  const upperFoam = new THREE.Mesh(new THREE.TorusGeometry(0.95, 0.16, 8, 24), mats.fountainPlume);
+  upperFoam.rotation.x = Math.PI * 0.5;
+  upperFoam.scale.set(1, 1, 0.45);
+  upperFoam.position.y = 2.94;
+  g.add(upperFoam);
+
+  // Small submerged accent ring glow around upper bowl center
+  const innerGlow = new THREE.Mesh(new THREE.TorusGeometry(1.18, 0.04, 8, 24), mats.fountainGlow);
+  innerGlow.rotation.x = Math.PI * 0.5;
+  innerGlow.position.y = 2.74;
+  g.add(innerGlow);
 
   return g;
 }
@@ -996,10 +1046,9 @@ export function buildTree(mats: CityMaterials, scale = 1, tintHex?: number): THR
     [-0.22, 0.44, -0.25, 5.1],
   ];
   for (const [rx, rz, lenOff, ang] of branches) {
-    const limb = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.15, 1.55 + lenOff, 7), mats.treeBark);
+    const limb = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.15, 1.55 + lenOff, 6), mats.treeBark);
     limb.position.set(Math.sin(ang) * 0.35, 2.35, Math.cos(ang) * 0.35);
     limb.rotation.set(rx, 0, rz);
-    limb.castShadow = true;
     high.add(limb);
   }
 
@@ -1011,14 +1060,16 @@ export function buildTree(mats: CityMaterials, scale = 1, tintHex?: number): THR
     [-0.35, 4.35, -0.32, 1.05, false],
     [0.42, 4.18, 0.48, 0.98, true],
   ];
-  for (const [cx, cy, cz, r, isDark] of clusters) {
+  for (let i = 0; i < clusters.length; i++) {
+    const [cx, cy, cz, r, isDark] = clusters[i];
     const puff = new THREE.Mesh(
       new THREE.IcosahedronGeometry(r, 1),
       isDark ? fDarkMat : fMat,
     );
     puff.position.set(cx, cy, cz);
     puff.scale.set(1.12, 0.84, 1.04);
-    puff.castShadow = true;
+    // Only main central canopy puff casts shadow to cut shadow pass cost ~80%
+    puff.castShadow = i === 0;
     puff.receiveShadow = true;
     high.add(puff);
   }
@@ -1063,6 +1114,22 @@ export function buildBusShelter(mats: CityMaterials): THREE.Group {
 
 export type VehicleType = 'sedan' | 'suv' | 'van';
 
+const vehiclePaintCache = new Map<number, THREE.MeshStandardMaterial>();
+
+function getVehiclePaintMaterial(paintHex: number): THREE.MeshStandardMaterial {
+  let mat = vehiclePaintCache.get(paintHex);
+  if (!mat) {
+    mat = new THREE.MeshStandardMaterial({
+      color: paintHex,
+      roughness: 0.24,
+      metalness: 0.58,
+      envMapIntensity: 1.2,
+    });
+    vehiclePaintCache.set(paintHex, mat);
+  }
+  return mat;
+}
+
 /**
  * 18. Composite Lightweight City Vehicle (Sedan, SUV, Delivery Van)
  */
@@ -1070,15 +1137,9 @@ export function buildVehicle(
   mats: CityMaterials,
   type: VehicleType,
   paintHex: number,
-): { group: THREE.Group; wheels: THREE.Mesh[] } {
+): { group: THREE.Group; wheels: THREE.Mesh[]; halfW: number; halfL: number } {
   const g = new THREE.Group();
-  const bodyMat = new THREE.MeshPhysicalMaterial({
-    color: paintHex,
-    roughness: 0.24,
-    metalness: 0.62,
-    clearcoat: 0.85,
-    clearcoatRoughness: 0.12,
-  });
+  const bodyMat = getVehiclePaintMaterial(paintHex);
 
   const length = type === 'van' ? 4.95 : type === 'suv' ? 4.6 : 4.4;
   const width = type === 'van' ? 1.98 : type === 'suv' ? 1.92 : 1.82;
@@ -1092,23 +1153,23 @@ export function buildVehicle(
   g.add(shadow);
 
   // Lower body chassis
-  g.add(boxPart(width, lowerH, length, bodyMat, 0, wheelR * 0.78, 0));
+  g.add(boxPart(width, lowerH, length, bodyMat, 0, wheelR * 0.78, 0, true, false));
 
   // Upper cabin / cargo box
   if (type === 'van') {
-    g.add(boxPart(width - 0.08, 1.25, length - 1.2, bodyMat, 0, wheelR * 0.78 + lowerH, -0.55));
-    g.add(boxPart(width - 0.24, 0.72, 0.88, mats.paintedSteelDark, 0, wheelR * 0.78 + lowerH + 0.18, length * 0.5 - 0.95));
+    g.add(boxPart(width - 0.08, 1.25, length - 1.2, bodyMat, 0, wheelR * 0.78 + lowerH, -0.55, true, false));
+    g.add(boxPart(width - 0.24, 0.72, 0.88, mats.paintedSteelDark, 0, wheelR * 0.78 + lowerH + 0.18, length * 0.5 - 0.95, false, false));
   } else {
     const cabLen = type === 'suv' ? length * 0.68 : length * 0.5;
     const cabH = type === 'suv' ? 0.78 : 0.62;
     const cabZ = type === 'suv' ? -0.3 : -0.18;
-    g.add(boxPart(width - 0.2, cabH, cabLen, mats.paintedSteelDark, 0, wheelR * 0.78 + lowerH, cabZ));
-    g.add(boxPart(width - 0.24, 0.1, cabLen - 0.32, bodyMat, 0, wheelR * 0.78 + lowerH + cabH, cabZ));
+    g.add(boxPart(width - 0.2, cabH, cabLen, mats.paintedSteelDark, 0, wheelR * 0.78 + lowerH, cabZ, false, false));
+    g.add(boxPart(width - 0.24, 0.1, cabLen - 0.32, bodyMat, 0, wheelR * 0.78 + lowerH + cabH, cabZ, false, false));
   }
 
-  // Front & rear bumpers
-  g.add(boxPart(width + 0.08, 0.2, 0.22, mats.plasticSlate, 0, wheelR * 0.65, length * 0.5 + 0.02));
-  g.add(boxPart(width + 0.08, 0.2, 0.22, mats.plasticSlate, 0, wheelR * 0.65, -length * 0.5 - 0.02));
+  // Front & rear bumpers (contact shadow covers ground; skip shadow pass)
+  g.add(boxPart(width + 0.08, 0.2, 0.22, mats.plasticSlate, 0, wheelR * 0.65, length * 0.5 + 0.02, false, false));
+  g.add(boxPart(width + 0.08, 0.2, 0.22, mats.plasticSlate, 0, wheelR * 0.65, -length * 0.5 - 0.02, false, false));
 
   // Side wing mirrors
   for (const sx of [-1, 1]) {
@@ -1121,11 +1182,11 @@ export function buildVehicle(
     g.add(boxPart(0.4, 0.14, 0.08, mats.taillightGlow, sx, wheelR * 0.78 + lowerH * 0.58, -length * 0.5 - 0.03, false, false));
   }
 
-  // Four wheels with alloy hubcaps
+  // Four wheels with alloy hubcaps (no wheel shadow casting)
   const wheels: THREE.Mesh[] = [];
-  const wheelGeo = new THREE.CylinderGeometry(wheelR, wheelR, 0.26, 14);
+  const wheelGeo = new THREE.CylinderGeometry(wheelR, wheelR, 0.26, 12);
   wheelGeo.rotateZ(Math.PI * 0.5);
-  const rimGeo = new THREE.CylinderGeometry(wheelR * 0.58, wheelR * 0.58, 0.28, 10);
+  const rimGeo = new THREE.CylinderGeometry(wheelR * 0.58, wheelR * 0.58, 0.28, 8);
   rimGeo.rotateZ(Math.PI * 0.5);
 
   const zOff = length * 0.32;
@@ -1134,7 +1195,6 @@ export function buildVehicle(
     for (const sz of [-1, 1]) {
       const wheel = new THREE.Mesh(wheelGeo, mats.tireRubber);
       wheel.position.set(sx * xOff, wheelR, sz * zOff);
-      wheel.castShadow = true;
       const rim = new THREE.Mesh(rimGeo, mats.stainlessSteel);
       wheel.add(rim);
       g.add(wheel);
@@ -1142,5 +1202,5 @@ export function buildVehicle(
     }
   }
 
-  return { group: g, wheels };
+  return { group: g, wheels, halfW: width * 0.5 + 0.08, halfL: length * 0.5 + 0.12 };
 }

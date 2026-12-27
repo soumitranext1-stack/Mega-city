@@ -18,10 +18,11 @@
       {
         "id": "player_craftsperson",
         "category": "characters",
-        "status": "procedural_lathe_rig",
-        "module": "src/game/player/character.ts",
-        "plannedProductionAsset": "assets/models/characters/player_craftsperson.glb",
-        "notes": "Contoured LatheGeometry humanoid hierarchy with left/right ankle heel-toe joints, facial structure, layered hair, waxed leather apron with X-back straps, steel watch, and animated idle/walk/run/turn/interact cycles."
+        "status": "glb_rigged_with_procedural_fallback",
+        "module": "src/game/player/glbCharacter.ts",
+        "asset": "public/assets/models/Xbot.glb",
+        "source": "Three.js official examples (mrdoob/three.js, MIT)",
+        "notes": "Motion-captured Mixamo-rigged humanoid (Xbot.glb) with crossfaded idle, walk, run, and agree clips, velocity-matched cadence, normalized walk Z-offset, and Master Craftsman slate-teal/charcoal materials. Falls back cleanly to the damped procedural LatheGeometry rig in src/game/player/character.ts."
       },
       {
         "id": "npc_pedestrians",

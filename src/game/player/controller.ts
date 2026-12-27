@@ -1,10 +1,17 @@
 import * as THREE from 'three';
-import { CAMERA_CONFIG, type ColliderAABB, PLAYER_CONFIG, WORLD_CONFIG } from '../config';
+import {
+  CAMERA_CONFIG,
+  type ColliderAABB,
+  type DynamicBoxCollider,
+  PLAYER_CONFIG,
+  WORLD_CONFIG,
+} from '../config';
 import {
   computeCameraRelativeMove,
   dampAngle,
   dampValue,
   resolveCircleCollisions,
+  resolveCircleOBBs,
   shortestAngleDelta,
 } from '../rules';
 
@@ -170,6 +177,7 @@ export class PlayerController {
     dt: number,
     colliders: readonly ColliderAABB[],
     playerGroup: THREE.Object3D,
+    dynamicColliders: readonly DynamicBoxCollider[] = [],
   ): void {
     // Camera keyboard orbit shortcuts (Q / C)
     if (this.keys.has('KeyQ')) this.camYaw += 1.9 * dt;
@@ -195,26 +203,33 @@ export class PlayerController {
     const rawAccel = (this.speed - prevSpeed) / Math.max(0.016, dt);
     this.forwardAccel = dampValue(this.forwardAccel, rawAccel, 10, dt);
 
+    let nextX = this.x;
+    let nextZ = this.z;
     if (move.magnitude > 0.02) {
       const targetYaw = Math.atan2(move.x, move.z);
       const diff = shortestAngleDelta(this.yaw, targetYaw);
       this.turnRate = diff / Math.max(0.016, dt);
       this.yaw = dampAngle(this.yaw, targetYaw, PLAYER_CONFIG.turnSpeed, dt);
-
-      const stepX = this.x + move.x * this.speed * dt;
-      const stepZ = this.z + move.z * this.speed * dt;
-      const resolved = resolveCircleCollisions(
-        stepX,
-        stepZ,
-        PLAYER_CONFIG.radius,
-        colliders,
-        WORLD_CONFIG.playableBound,
-      );
-      this.x = resolved.x;
-      this.z = resolved.z;
+      nextX += move.x * this.speed * dt;
+      nextZ += move.z * this.speed * dt;
     } else {
       this.turnRate = dampValue(this.turnRate, 0, 12, dt);
     }
+
+    // Resolve static walls/parked cars AND moving traffic OBBs every frame (even when standing still)
+    const carHit =
+      dynamicColliders.length > 0
+        ? resolveCircleOBBs(nextX, nextZ, PLAYER_CONFIG.radius, dynamicColliders, WORLD_CONFIG.playableBound)
+        : { x: nextX, z: nextZ, collided: false };
+    const resolved = resolveCircleCollisions(
+      carHit.x,
+      carHit.z,
+      PLAYER_CONFIG.radius,
+      colliders,
+      WORLD_CONFIG.playableBound,
+    );
+    this.x = resolved.x;
+    this.z = resolved.z;
 
     // Subtle elevation step down when crossing onto asphalt roads (±56 ±6.5)
     const onRoadX = Math.abs(Math.abs(this.x) - 56) < 6.5;

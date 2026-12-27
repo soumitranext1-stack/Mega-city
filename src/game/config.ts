@@ -76,33 +76,33 @@ export const QUALITY_PROFILES: Record<ResolvedQuality, QualityProfile> = {
     maxPixelRatio: 1,
     shadows: false,
     shadowMapSize: 512,
-    shadowFrustum: 28,
-    chunkRadius: 2,
-    fogDensity: 0.0038,
-    trafficCount: 8,
-    pedestrianCount: 8,
+    shadowFrustum: 24,
+    chunkRadius: 1,
+    fogDensity: 0.0042,
+    trafficCount: 6,
+    pedestrianCount: 6,
   },
   balanced: {
-    label: 'Balanced (Mobile HD)',
-    maxPixelRatio: 1.5,
+    label: 'Balanced (Smooth HD)',
+    maxPixelRatio: 1.25,
     shadows: true,
     shadowMapSize: 1024,
-    shadowFrustum: 36,
-    chunkRadius: 3,
-    fogDensity: 0.0028,
-    trafficCount: 12,
-    pedestrianCount: 12,
+    shadowFrustum: 28,
+    chunkRadius: 2,
+    fogDensity: 0.0031,
+    trafficCount: 9,
+    pedestrianCount: 8,
   },
   high: {
     label: 'High (Cinematic)',
-    maxPixelRatio: 2,
+    maxPixelRatio: 1.5,
     shadows: true,
-    shadowMapSize: 2048,
-    shadowFrustum: 48,
-    chunkRadius: 3,
-    fogDensity: 0.0022,
-    trafficCount: 14,
-    pedestrianCount: 14,
+    shadowMapSize: 1024,
+    shadowFrustum: 38,
+    chunkRadius: 2,
+    fogDensity: 0.0024,
+    trafficCount: 12,
+    pedestrianCount: 10,
   },
 };
 
@@ -136,4 +136,13 @@ export interface ColliderAABB {
   maxX: number;
   minZ: number;
   maxZ: number;
+}
+
+export interface DynamicBoxCollider {
+  x: number;
+  z: number;
+  cos: number;
+  sin: number;
+  halfW: number;
+  halfL: number;
 }

@@ -1,6 +1,7 @@
 import {
   type ColliderAABB,
   type DistrictMeta,
+  type DynamicBoxCollider,
   type LandmarkDef,
   type QualityPreset,
   type ResolvedQuality,
@@ -118,6 +119,67 @@ export function resolveCircleCollisions(
   return { x: rx, z: rz, collided };
 }
 
+/**
+ * Resolves a circle-vs-oriented-box (OBB) overlap against moving vehicles.
+ * Local box forward (+Z) is rotated by yaw where cos = cos(yaw), sin = sin(yaw).
+ */
+export function resolveCircleOBBs(
+  x: number,
+  z: number,
+  radius: number,
+  boxes: readonly DynamicBoxCollider[],
+  worldBound: number,
+): { x: number; z: number; collided: boolean } {
+  let rx = x;
+  let rz = z;
+  let collided = false;
+
+  for (let i = 0; i < boxes.length; i++) {
+    const b = boxes[i];
+    const relX = rx - b.x;
+    const relZ = rz - b.z;
+    // Rotate world offset into vehicle local frame (inverse of Three.js Y rotation)
+    const lx = relX * b.cos - relZ * b.sin;
+    const lz = relX * b.sin + relZ * b.cos;
+
+    const cx = Math.max(-b.halfW, Math.min(b.halfW, lx));
+    const cz = Math.max(-b.halfL, Math.min(b.halfL, lz));
+    const dx = lx - cx;
+    const dz = lz - cz;
+    const distSq = dx * dx + dz * dz;
+
+    if (distSq < radius * radius) {
+      collided = true;
+      let pushLX = 0;
+      let pushLZ = 0;
+      if (distSq > 1e-6) {
+        const dist = Math.sqrt(distSq);
+        const push = radius - dist;
+        pushLX = (dx / dist) * push;
+        pushLZ = (dz / dist) * push;
+      } else {
+        // Inside vehicle hull fallback: eject out along nearest side/bumper
+        const penX = b.halfW - Math.abs(lx) + radius;
+        const penZ = b.halfL - Math.abs(lz) + radius;
+        if (penX < penZ) {
+          pushLX = lx >= 0 ? penX : -penX;
+        } else {
+          pushLZ = lz >= 0 ? penZ : -penZ;
+        }
+      }
+      // Rotate push vector back to world XZ
+      rx += pushLX * b.cos + pushLZ * b.sin;
+      rz += -pushLX * b.sin + pushLZ * b.cos;
+    }
+  }
+
+  if (collided) {
+    rx = Math.max(-worldBound + radius, Math.min(worldBound - radius, rx));
+    rz = Math.max(-worldBound + radius, Math.min(worldBound - radius, rz));
+  }
+  return { x: rx, z: rz, collided };
+}
+
 /** Returns the active district metadata containing (x, z), falling back to first district. */
 export function findDistrictAt(
   x: number,
@@ -170,8 +232,8 @@ export function resolveQualityPreset(
   if (preset !== 'auto') return preset;
   if (options.isSoftwareGl) return 'low';
   if (options.isTouchDevice && options.hardwareCores <= 4) return 'low';
-  if (options.isTouchDevice) return 'balanced';
-  return options.hardwareCores >= 8 ? 'high' : 'balanced';
+  // Keep auto conservative so 8-core phones & integrated laptops stay silky smooth
+  return 'balanced';
 }
 
 /** Computes horizontal movement vector relative to camera yaw (right-handed Y-up). */

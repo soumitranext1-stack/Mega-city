@@ -6,6 +6,7 @@ import {
   findDistrictAt,
   findNearestLandmark,
   resolveCircleCollisions,
+  resolveCircleOBBs,
   resolveQualityPreset,
   shortestAngleDelta,
   worldToChunk,
@@ -39,6 +40,30 @@ test('resolveCircleCollisions pushes player smoothly off AABB and clamps to worl
   assert.equal(clamped.collided, true);
   assert.equal(clamped.x, 99.5);
   assert.equal(clamped.z, -99.5);
+});
+
+test('resolveCircleOBBs pushes player out of rotated and moving vehicles', () => {
+  const yaw = Math.PI * 0.5;
+  const car = {
+    x: 10,
+    z: 0,
+    cos: Math.cos(yaw),
+    sin: Math.sin(yaw),
+    halfW: 1.0,
+    halfL: 2.4,
+  };
+  // Car rotated 90 deg spans ~X:[7.6, 12.4], Z:[-1.0, 1.0]
+  const sideHit = resolveCircleOBBs(10, 1.1, 0.42, [car], 100);
+  assert.equal(sideHit.collided, true);
+  assert.ok(sideHit.z >= 1.41);
+
+  const insideHit = resolveCircleOBBs(10, 0.3, 0.42, [car], 100);
+  assert.equal(insideHit.collided, true);
+  assert.ok(Math.abs(insideHit.z) >= 1.4);
+
+  const miss = resolveCircleOBBs(10, 5, 0.42, [car], 100);
+  assert.equal(miss.collided, false);
+  assert.equal(miss.z, 5);
 });
 
 test('shortestAngleDelta wraps across PI boundary correctly', () => {
