@@ -140,6 +140,12 @@ export interface ColliderAABB {
   maxZ: number;
 }
 
+export interface CircleCollider {
+  x: number;
+  z: number;
+  r: number;
+}
+
 export interface DynamicBoxCollider {
   x: number;
   z: number;
@@ -147,4 +153,5 @@ export interface DynamicBoxCollider {
   sin: number;
   halfW: number;
   halfL: number;
+  speed?: number;
 }

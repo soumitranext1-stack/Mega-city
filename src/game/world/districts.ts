@@ -249,28 +249,32 @@ export const TRAFFIC_LOOPS: readonly TrafficLoop[] = [
   },
 ];
 
-/** Sidewalk pedestrian patrol paths around the central plaza & retail strip. */
+/** Sidewalk pedestrian patrol paths placed cleanly along wide unobstructed promenades & retail walks. */
 export const PEDESTRIAN_PATHS: ReadonlyArray<ReadonlyArray<{ x: number; z: number }>> = [
+  // South Civic Plaza open stone promenade (clear of trees at z=32 and bollards at z=45.1)
   [
-    { x: -16, z: -18 },
-    { x: 16, z: -18 },
-    { x: 16, z: 18 },
-    { x: -16, z: 18 },
+    { x: -30, z: 36.5 },
+    { x: 30, z: 36.5 },
+    { x: 30, z: 40.5 },
+    { x: -30, z: 40.5 },
   ],
+  // East Civic sidewalk clear of parked cars (x=40±1) and trees (x=42, z=±32)
   [
-    { x: 43, z: -40 },
-    { x: 43, z: 40 },
-    { x: 40, z: 40 },
-    { x: 40, z: -40 },
+    { x: 43.2, z: -26 },
+    { x: 43.2, z: 26 },
+    { x: 36.8, z: 26 },
+    { x: 36.8, z: -26 },
   ],
+  // North Civic promenade clear of pergolas/trees (z=-26..-32) and traffic lights (z=-45.4)
   [
-    { x: -40, z: -40 },
-    { x: 40, z: -40 },
-    { x: 40, z: -43 },
-    { x: -40, z: -43 },
+    { x: -34, z: -36.5 },
+    { x: 34, z: -36.5 },
+    { x: 34, z: -40.2 },
+    { x: -34, z: -40.2 },
   ],
+  // Harbor Arcade open retail sidewalk (between parked cars at x=68 and planters at x=74)
   [
-    { x: -38, z: 38 },
-    { x: 38, z: 38 },
+    { x: 71.2, z: -26 },
+    { x: 71.2, z: 26 },
   ],
 ];

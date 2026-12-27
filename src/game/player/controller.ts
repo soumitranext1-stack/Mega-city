@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import {
   CAMERA_CONFIG,
+  type CircleCollider,
   type ColliderAABB,
   type DynamicBoxCollider,
   PLAYER_CONFIG,
@@ -10,8 +11,7 @@ import {
   computeCameraRelativeMove,
   dampAngle,
   dampValue,
-  resolveCircleCollisions,
-  resolveCircleOBBs,
+  resolvePlayerMovingCollisions,
   shortestAngleDelta,
 } from '../rules';
 
@@ -203,6 +203,9 @@ export class PlayerController {
     colliders: readonly ColliderAABB[],
     playerGroup: THREE.Object3D,
     dynamicColliders: readonly DynamicBoxCollider[] = [],
+    circleColliders: readonly CircleCollider[] = [],
+    staticBoxes: readonly DynamicBoxCollider[] = [],
+    npcCircles: readonly CircleCollider[] = [],
   ): void {
     // Camera keyboard orbit shortcuts (Q / C)
     if (this.keys.has('KeyQ')) this.camYaw += 1.9 * dt;
@@ -241,25 +244,33 @@ export class PlayerController {
       this.turnRate = dampValue(this.turnRate, 0, 12, dt);
     }
 
-    // Resolve static walls/parked cars AND moving traffic OBBs every frame (even when standing still)
-    const carHit =
-      dynamicColliders.length > 0
-        ? resolveCircleOBBs(nextX, nextZ, PLAYER_CONFIG.radius, dynamicColliders, WORLD_CONFIG.playableBound)
-        : { x: nextX, z: nextZ, collided: false };
-    const resolved = resolveCircleCollisions(
-      carHit.x,
-      carHit.z,
+    // Resolve static walls/trees/poles/benches/fountain/parked cars AND moving traffic/NPCs safely
+    const resolved = resolvePlayerMovingCollisions(
+      nextX,
+      nextZ,
       PLAYER_CONFIG.radius,
       colliders,
+      circleColliders,
+      staticBoxes,
+      dynamicColliders,
+      npcCircles,
       WORLD_CONFIG.playableBound,
     );
     this.x = resolved.x;
     this.z = resolved.z;
 
-    // Subtle elevation step down when crossing onto asphalt roads (±56 ±6.5)
-    const onRoadX = Math.abs(Math.abs(this.x) - 56) < 6.5;
-    const onRoadZ = Math.abs(Math.abs(this.z) - 56) < 6.5;
-    const targetGroundY = onRoadX || onRoadZ ? 0.02 : WORLD_CONFIG.sidewalkHeight;
+    // Subtle elevation step down when crossing onto asphalt roads across ALL ring boulevards (±56, ±136, ±216)
+    const absX = Math.abs(this.x);
+    const absZ = Math.abs(this.z);
+    let onRoad = false;
+    for (let i = 0; i < WORLD_CONFIG.roadCenters.length; i++) {
+      const rc = Math.abs(WORLD_CONFIG.roadCenters[i]);
+      if (Math.abs(absX - rc) < 6.5 || Math.abs(absZ - rc) < 6.5) {
+        onRoad = true;
+        break;
+      }
+    }
+    const targetGroundY = onRoad ? 0.02 : WORLD_CONFIG.sidewalkHeight;
     this.y = dampValue(this.y, targetGroundY, 16, dt);
 
     // Jump physics with short coyote window for responsive feel

@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { type ColliderAABB, WORLD_CONFIG } from '../config';
+import { type CircleCollider, type ColliderAABB, type DynamicBoxCollider, WORLD_CONFIG } from '../config';
 import { chunkKey, computeActiveChunks } from '../rules';
 import { type CityMaterials } from '../materials';
 import { buildInstancedProps } from './assetPipeline';
@@ -44,6 +44,8 @@ import {
 export interface CityWorld {
   root: THREE.Group;
   colliders: ColliderAABB[];
+  circleColliders: CircleCollider[];
+  staticBoxes: DynamicBoxCollider[];
   waterPlumes: THREE.Object3D[];
   waterRipples: THREE.Mesh[];
   petals: FallingPetalsSystem;
@@ -65,6 +67,8 @@ export function buildMegaCity(
 ): CityWorld {
   const root = new THREE.Group();
   const colliders: ColliderAABB[] = [];
+  const circleColliders: CircleCollider[] = [];
+  const staticBoxes: DynamicBoxCollider[] = [];
   const waterPlumes: THREE.Object3D[] = [];
   const waterRipples: THREE.Mesh[] = [];
   const chunks = new Map<string, THREE.Group>();
@@ -160,21 +164,41 @@ export function buildMegaCity(
     y: number,
     z: number,
     rotY = 0,
-    colliderSize?: { w: number; d: number; pad?: number },
+    colliderSize?: { w: number; d: number; pad?: number; circleRadius?: number },
   ) => {
     obj.position.set(x, y, z);
     obj.rotation.y = rotY;
     getChunk(x, z).add(obj);
     if (colliderSize) {
+      if (colliderSize.circleRadius !== undefined) {
+        circleColliders.push({ x, z, r: colliderSize.circleRadius });
+        return;
+      }
       const p = colliderSize.pad ?? 0.25;
-      const hw = (Math.abs(Math.sin(rotY)) < 0.707 ? colliderSize.w : colliderSize.d) * 0.5 + p;
-      const hd = (Math.abs(Math.sin(rotY)) < 0.707 ? colliderSize.d : colliderSize.w) * 0.5 + p;
-      colliders.push({
-        minX: x - hw,
-        maxX: x + hw,
-        minZ: z - hd,
-        maxZ: z + hd,
-      });
+      const sinR = Math.sin(rotY);
+      const cosR = Math.cos(rotY);
+      const isAxisAligned = Math.abs(sinR) < 0.04 || Math.abs(cosR) < 0.04;
+      if (!isAxisAligned) {
+        // Exact rotated OBB for diagonal cars, circular benches, angled kiosk & tool cart
+        staticBoxes.push({
+          x,
+          z,
+          cos: cosR,
+          sin: sinR,
+          halfW: colliderSize.w * 0.5 + p,
+          halfL: colliderSize.d * 0.5 + p,
+        });
+      } else {
+        const swap = Math.abs(sinR) >= 0.707;
+        const hw = (swap ? colliderSize.d : colliderSize.w) * 0.5 + p;
+        const hd = (swap ? colliderSize.w : colliderSize.d) * 0.5 + p;
+        colliders.push({
+          minX: x - hw,
+          maxX: x + hw,
+          minZ: z - hd,
+          maxZ: z + hd,
+        });
+      }
     }
   };
 
@@ -314,13 +338,25 @@ export function buildMegaCity(
   zebraGeo.rotateX(-Math.PI * 0.5);
   root.add(buildInstancedProps(zebraGeo, mats.roadStripe, stripeTransforms, false, false));
 
-  // Painted straight/turn lane directional arrows on North & South approaches
+  // Flat painted straight-lane directional arrows flush on asphalt (replaces protruding 3D cone wedge!)
   const arrowTransforms: Array<{ x: number; y: number; z: number; rotY?: number }> = [];
   for (const rx of ROAD_LINES) {
-    arrowTransforms.push({ x: rx - 2.9, y: 0.035, z: -28, rotY: 0 });
-    arrowTransforms.push({ x: rx + 2.9, y: 0.035, z: 28, rotY: Math.PI });
+    // ShapeGeometry rotated by -PI/2 has normal +Y (upward) and arrowhead pointing -Z (North) at rotY=0.
+    // On both -56 and +56 boulevards: (rx - 3.1) lane travels South (+Z), (rx + 3.1) lane travels North (-Z).
+    arrowTransforms.push({ x: rx - 2.9, y: 0.036, z: -28, rotY: Math.PI });
+    arrowTransforms.push({ x: rx + 2.9, y: 0.036, z: 28, rotY: 0 });
   }
-  const arrowGeo = new THREE.ConeGeometry(0.55, 1.85, 3);
+  const arrowShape = new THREE.Shape();
+  // Shaft + arrowhead pointing toward +Y in shape space -> rotated -PI/2 around X to face +Y normal & point -Z (North)
+  arrowShape.moveTo(-0.18, -1.55);
+  arrowShape.lineTo(0.18, -1.55);
+  arrowShape.lineTo(0.18, 0.28);
+  arrowShape.lineTo(0.62, 0.28);
+  arrowShape.lineTo(0, 1.55);
+  arrowShape.lineTo(-0.62, 0.28);
+  arrowShape.lineTo(-0.18, 0.28);
+  arrowShape.closePath();
+  const arrowGeo = new THREE.ShapeGeometry(arrowShape);
   arrowGeo.rotateX(-Math.PI * 0.5);
   root.add(buildInstancedProps(arrowGeo, mats.roadStripe, arrowTransforms, false, false));
 
@@ -495,13 +531,15 @@ export function buildMegaCity(
   }
   root.add(buildInstancedProps(inlayGeo, mats.granite, inlaySpots, false, true));
 
-  // Instanced steel bollards along North & South plaza edges (single draw call)
+  // Instanced steel bollards along North & South plaza edges (single draw call + circle colliders)
   const bollardGeo = new THREE.CylinderGeometry(0.11, 0.135, 0.88, 10);
   const bollardSpots: Array<{ x: number; y: number; z: number }> = [];
   for (let bx = -42; bx <= 42; bx += 6) {
     if (Math.abs(bx) < 6) continue;
     bollardSpots.push({ x: bx, y: swH + 0.44, z: -45.1 });
     bollardSpots.push({ x: bx, y: swH + 0.44, z: 45.1 });
+    circleColliders.push({ x: bx, z: -45.1, r: 0.18 });
+    circleColliders.push({ x: bx, z: 45.1, r: 0.18 });
   }
   root.add(buildInstancedProps(bollardGeo, mats.paintedSteelDark, bollardSpots, true, true));
 
@@ -518,7 +556,7 @@ export function buildMegaCity(
   // Civic Wayfinding Map Kiosk beside South-East plaza approach
   addStatic(buildWayfindingKiosk(mats, maxAnisotropy), 6.2, swH, 32, -0.35, { w: 1.6, d: 0.6 });
 
-  // Outdoor patio tables with parasols beside Cafe Verde
+  // Outdoor patio tables with parasols beside Cafe Verde (round exact colliders)
   for (const [tx, tz] of [
     [22.5, 19.5],
     [22.5, 24.5],
@@ -538,16 +576,16 @@ export function buildMegaCity(
     canopy.position.y = 2.48;
     canopy.castShadow = true;
     tableGrp.add(canopy);
-    addStatic(tableGrp, tx, swH, tz, 0, { w: 1.5, d: 1.5, pad: 0.1 });
+    addStatic(tableGrp, tx, swH, tz, 0, { w: 1.5, d: 1.5, circleRadius: 0.78 });
   }
 
-  // Grand Multi-Tier Founder's Fountain + ultra-light distant stand-in
+  // Grand Multi-Tier Founder's Fountain (exact circular basin collider) + ultra-light distant stand-in
   const fountain = buildFountain(mats);
   fountain.traverse((o) => {
     if (o.userData.isWaterPlume) waterPlumes.push(o);
     if (o.userData.isWaterRipple && o instanceof THREE.Mesh) waterRipples.push(o);
   });
-  addStatic(fountain, 0, swH, 0, 0, { w: 13.6, d: 13.6, pad: 0.35 });
+  addStatic(fountain, 0, swH, 0, 0, { w: 13.6, d: 13.6, circleRadius: 7.15 });
   {
     const fProxy = new THREE.Group();
     const basin = new THREE.Mesh(new THREE.CylinderGeometry(6.8, 7.1, 1.0, 12), mats.granite);
@@ -563,16 +601,16 @@ export function buildMegaCity(
     getProxyChunk(0, 0).add(fProxy);
   }
 
-  // Circular plaza benches facing Founder's Fountain + litter bins
+  // Circular plaza benches facing Founder's Fountain (rotated OBBs) + litter bins (circles)
   for (let i = 0; i < 6; i++) {
     const ang = (i / 6) * Math.PI * 2 + Math.PI / 6;
     const bx = Math.sin(ang) * 10.2;
     const bz = Math.cos(ang) * 10.2;
-    addStatic(buildBench(mats), bx, swH, bz, ang + Math.PI, { w: 1.9, d: 0.65, pad: 0.2 });
+    addStatic(buildBench(mats), bx, swH, bz, ang + Math.PI, { w: 1.9, d: 0.7, pad: 0.14 });
     if (i % 2 === 0) {
       const lx = Math.sin(ang + 0.16) * 10.9;
       const lz = Math.cos(ang + 0.16) * 10.9;
-      addStatic(buildLitterBin(mats), lx, swH, lz, 0, { w: 0.5, d: 0.5, pad: 0.05 });
+      addStatic(buildLitterBin(mats), lx, swH, lz, 0, { w: 0.5, d: 0.5, circleRadius: 0.3 });
     }
   }
 
@@ -779,15 +817,15 @@ export function buildMegaCity(
   }
 
   // --- 12. INTERSECTION TRAFFIC LIGHT GANTRIES & STREET SIGNS ---
-  addStatic(buildTrafficLight(mats), -45.4, swH, -45.4, Math.PI, { w: 0.6, d: 0.6 });
-  addStatic(buildTrafficLight(mats), 45.4, swH, -45.4, 0, { w: 0.6, d: 0.6 });
-  addStatic(buildTrafficLight(mats), -45.4, swH, 45.4, Math.PI, { w: 0.6, d: 0.6 });
-  addStatic(buildTrafficLight(mats), 45.4, swH, 45.4, 0, { w: 0.6, d: 0.6 });
+  addStatic(buildTrafficLight(mats), -45.4, swH, -45.4, Math.PI, { w: 0.6, d: 0.6, circleRadius: 0.34 });
+  addStatic(buildTrafficLight(mats), 45.4, swH, -45.4, 0, { w: 0.6, d: 0.6, circleRadius: 0.34 });
+  addStatic(buildTrafficLight(mats), -45.4, swH, 45.4, Math.PI, { w: 0.6, d: 0.6, circleRadius: 0.34 });
+  addStatic(buildTrafficLight(mats), 45.4, swH, 45.4, 0, { w: 0.6, d: 0.6, circleRadius: 0.34 });
 
-  addStatic(buildStreetSign(mats, 'PLAZA AVE', maxAnisotropy, 'street'), -44.2, swH, -44.2, 0);
-  addStatic(buildStreetSign(mats, 'MARKET ST', maxAnisotropy, 'street'), 44.2, swH, 44.2, -Math.PI * 0.5);
-  addStatic(buildStreetSign(mats, 'STOP', maxAnisotropy, 'stop'), -44.5, swH, 43.0, 0);
-  addStatic(buildStreetSign(mats, 'STOP', maxAnisotropy, 'stop'), 44.5, swH, -43.0, Math.PI);
+  addStatic(buildStreetSign(mats, 'PLAZA AVE', maxAnisotropy, 'street'), -44.2, swH, -44.2, 0, { w: 0.4, d: 0.4, circleRadius: 0.18 });
+  addStatic(buildStreetSign(mats, 'MARKET ST', maxAnisotropy, 'street'), 44.2, swH, 44.2, -Math.PI * 0.5, { w: 0.4, d: 0.4, circleRadius: 0.18 });
+  addStatic(buildStreetSign(mats, 'STOP', maxAnisotropy, 'stop'), -44.5, swH, 43.0, 0, { w: 0.4, d: 0.4, circleRadius: 0.18 });
+  addStatic(buildStreetSign(mats, 'STOP', maxAnisotropy, 'stop'), 44.5, swH, -43.0, Math.PI, { w: 0.4, d: 0.4, circleRadius: 0.18 });
 
   // --- 13. STREETLIGHTS & BRANCHING THREE.LOD TREES ---
   const lampPositions: Array<[number, number, number]> = [
@@ -805,7 +843,7 @@ export function buildMegaCity(
     [32, 46.5, Math.PI * 0.5],
   ];
   for (const [lx, lz, rot] of lampPositions) {
-    addStatic(buildStreetlight(mats), lx, swH, lz, rot);
+    addStatic(buildStreetlight(mats), lx, swH, lz, rot, { w: 0.5, d: 0.5, circleRadius: 0.28 });
   }
 
   // --- 13. REALISTIC 3-TIER LOD TREES (Sakura Cherry Blossom, Oak, Golden) & FALLING PETALS ---
@@ -824,7 +862,9 @@ export function buildMegaCity(
     soil.receiveShadow = true;
     soil.userData.sharedTreeGeo = true;
     tree.add(soil);
-    addStatic(tree, x, y, z, rotY);
+    // Solid trunk collider (allows walking freely beneath the raised >=2.2m canopy!)
+    const trunkR = Math.max(0.38, 0.42 * scale);
+    addStatic(tree, x, y, z, rotY, { w: trunkR * 2, d: trunkR * 2, circleRadius: trunkR });
     petalSources.push({ x, z, species });
     // Ultra-lightweight 4-tri real-snapshot cross-billboard inside proxyChunk so distant trees blend seamlessly!
     const farProxy = buildTreeProxy(foliageBank, species, scale, seed);
@@ -1002,10 +1042,10 @@ export function buildMegaCity(
 
   // Outer Boulevard Streetlamps & Sakura/Oak Tree-Lined Grand Parkways
   for (const pos of [-104, -32, 32, 104]) {
-    addStatic(buildStreetlight(mats), -127.5, swH, pos, 0);
-    addStatic(buildStreetlight(mats), 127.5, swH, pos, Math.PI);
-    addStatic(buildStreetlight(mats), pos, swH, -127.5, -Math.PI * 0.5);
-    addStatic(buildStreetlight(mats), pos, swH, 127.5, Math.PI * 0.5);
+    addStatic(buildStreetlight(mats), -127.5, swH, pos, 0, { w: 0.5, d: 0.5, circleRadius: 0.28 });
+    addStatic(buildStreetlight(mats), 127.5, swH, pos, Math.PI, { w: 0.5, d: 0.5, circleRadius: 0.28 });
+    addStatic(buildStreetlight(mats), pos, swH, -127.5, -Math.PI * 0.5, { w: 0.5, d: 0.5, circleRadius: 0.28 });
+    addStatic(buildStreetlight(mats), pos, swH, 127.5, Math.PI * 0.5, { w: 0.5, d: 0.5, circleRadius: 0.28 });
   }
   const speciesCycle: readonly TreeSpecies[] = ['sakura', 'oak', 'golden', 'sakura'];
   let tIdx = 0;
@@ -1176,49 +1216,49 @@ export function buildMegaCity(
       { id: 'ferrari', x: 66, y: swH, z: 6, rotY: 0, paintHex: 0x204d78, collider: { w: 2.0, d: 4.5, pad: 0.15 } },
 
       // Poly Haven vintage/modern street lamps lining Civic Plaza promenade
-      { id: 'street_lamp_01', x: -8.5, y: swH, z: 16, rotY: Math.PI * 0.5, targetHeight: 4.5 },
-      { id: 'street_lamp_01', x: 8.5, y: swH, z: 16, rotY: -Math.PI * 0.5, targetHeight: 4.5 },
-      { id: 'street_lamp_01', x: -8.5, y: swH, z: -26, rotY: Math.PI * 0.5, targetHeight: 4.5 },
-      { id: 'street_lamp_01', x: 8.5, y: swH, z: -26, rotY: -Math.PI * 0.5, targetHeight: 4.5 },
+      { id: 'street_lamp_01', x: -8.5, y: swH, z: 16, rotY: Math.PI * 0.5, targetHeight: 4.5, collider: { w: 0.5, d: 0.5, pad: 0.05 } },
+      { id: 'street_lamp_01', x: 8.5, y: swH, z: 16, rotY: -Math.PI * 0.5, targetHeight: 4.5, collider: { w: 0.5, d: 0.5, pad: 0.05 } },
+      { id: 'street_lamp_01', x: -8.5, y: swH, z: -26, rotY: Math.PI * 0.5, targetHeight: 4.5, collider: { w: 0.5, d: 0.5, pad: 0.05 } },
+      { id: 'street_lamp_01', x: 8.5, y: swH, z: -26, rotY: -Math.PI * 0.5, targetHeight: 4.5, collider: { w: 0.5, d: 0.5, pad: 0.05 } },
 
       // Real painted wooden park benches flanking the fountain approach
-      { id: 'painted_wooden_bench', x: -5.4, y: swH, z: 19, rotY: Math.PI * 0.5, targetHeight: 0.9, collider: { w: 1.2, d: 0.6 } },
-      { id: 'painted_wooden_bench', x: 5.4, y: swH, z: 19, rotY: -Math.PI * 0.5, targetHeight: 0.9, collider: { w: 1.2, d: 0.6 } },
-      { id: 'painted_wooden_bench', x: -5.4, y: swH, z: -20, rotY: Math.PI * 0.5, targetHeight: 0.9, collider: { w: 1.2, d: 0.6 } },
-      { id: 'painted_wooden_bench', x: 5.4, y: swH, z: -20, rotY: -Math.PI * 0.5, targetHeight: 0.9, collider: { w: 1.2, d: 0.6 } },
+      { id: 'painted_wooden_bench', x: -5.4, y: swH, z: 19, rotY: Math.PI * 0.5, targetHeight: 0.9, collider: { w: 1.5, d: 0.72, pad: 0.1 } },
+      { id: 'painted_wooden_bench', x: 5.4, y: swH, z: 19, rotY: -Math.PI * 0.5, targetHeight: 0.9, collider: { w: 1.5, d: 0.72, pad: 0.1 } },
+      { id: 'painted_wooden_bench', x: -5.4, y: swH, z: -20, rotY: Math.PI * 0.5, targetHeight: 0.9, collider: { w: 1.5, d: 0.72, pad: 0.1 } },
+      { id: 'painted_wooden_bench', x: 5.4, y: swH, z: -20, rotY: -Math.PI * 0.5, targetHeight: 0.9, collider: { w: 1.5, d: 0.72, pad: 0.1 } },
 
       // Real planter boxes beside Cafe Verde & Harborfront Arcade
-      { id: 'planter_box_01', x: 24.5, y: swH, z: 17, rotY: 0, targetHeight: 0.65 },
-      { id: 'planter_box_01', x: 24.5, y: swH, z: 27, rotY: 0, targetHeight: 0.65 },
-      { id: 'planter_box_01', x: 74, y: swH, z: -12, rotY: Math.PI * 0.5, targetHeight: 0.65 },
-      { id: 'planter_box_01', x: 74, y: swH, z: 12, rotY: Math.PI * 0.5, targetHeight: 0.65 },
+      { id: 'planter_box_01', x: 24.5, y: swH, z: 17, rotY: 0, targetHeight: 0.65, collider: { w: 1.65, d: 0.78, pad: 0.08 } },
+      { id: 'planter_box_01', x: 24.5, y: swH, z: 27, rotY: 0, targetHeight: 0.65, collider: { w: 1.65, d: 0.78, pad: 0.08 } },
+      { id: 'planter_box_01', x: 74, y: swH, z: -12, rotY: Math.PI * 0.5, targetHeight: 0.65, collider: { w: 1.65, d: 0.78, pad: 0.08 } },
+      { id: 'planter_box_01', x: 74, y: swH, z: 12, rotY: Math.PI * 0.5, targetHeight: 0.65, collider: { w: 1.65, d: 0.78, pad: 0.08 } },
 
       // Real fire hydrants at major intersection corners
-      { id: 'fire_hydrant', x: -44.2, y: swH, z: 40, rotY: 0, targetHeight: 0.85 },
-      { id: 'fire_hydrant', x: 44.2, y: swH, z: 40, rotY: Math.PI, targetHeight: 0.85 },
-      { id: 'fire_hydrant', x: 44.2, y: swH, z: -40, rotY: Math.PI, targetHeight: 0.85 },
-      { id: 'fire_hydrant', x: -44.2, y: swH, z: -40, rotY: 0, targetHeight: 0.85 },
+      { id: 'fire_hydrant', x: -44.2, y: swH, z: 40, rotY: 0, targetHeight: 0.85, collider: { w: 0.55, d: 0.55, pad: 0.05 } },
+      { id: 'fire_hydrant', x: 44.2, y: swH, z: 40, rotY: Math.PI, targetHeight: 0.85, collider: { w: 0.55, d: 0.55, pad: 0.05 } },
+      { id: 'fire_hydrant', x: 44.2, y: swH, z: -40, rotY: Math.PI, targetHeight: 0.85, collider: { w: 0.55, d: 0.55, pad: 0.05 } },
+      { id: 'fire_hydrant', x: -44.2, y: swH, z: -40, rotY: 0, targetHeight: 0.85, collider: { w: 0.55, d: 0.55, pad: 0.05 } },
 
       // Real metal trash cans around Civic Plaza & Retail Strip
-      { id: 'metal_trash_can', x: -7.5, y: swH, z: 29, rotY: 0, targetHeight: 0.92 },
-      { id: 'metal_trash_can', x: 7.5, y: swH, z: 29, rotY: 0, targetHeight: 0.92 },
-      { id: 'metal_trash_can', x: 66.5, y: swH, z: -9.5, rotY: 0, targetHeight: 0.92 },
-      { id: 'metal_trash_can', x: 24.2, y: swH, z: 22, rotY: 0, targetHeight: 0.92 },
+      { id: 'metal_trash_can', x: -7.5, y: swH, z: 29, rotY: 0, targetHeight: 0.92, collider: { w: 0.56, d: 0.56, pad: 0.05 } },
+      { id: 'metal_trash_can', x: 7.5, y: swH, z: 29, rotY: 0, targetHeight: 0.92, collider: { w: 0.56, d: 0.56, pad: 0.05 } },
+      { id: 'metal_trash_can', x: 66.5, y: swH, z: -9.5, rotY: 0, targetHeight: 0.92, collider: { w: 0.56, d: 0.56, pad: 0.05 } },
+      { id: 'metal_trash_can', x: 24.2, y: swH, z: 22, rotY: 0, targetHeight: 0.92, collider: { w: 0.56, d: 0.56, pad: 0.05 } },
 
       // Real street utility boxes near intersections
-      { id: 'utility_box_01', x: -43.5, y: swH, z: 16, rotY: Math.PI * 0.5, targetHeight: 1.25 },
-      { id: 'utility_box_01', x: 65, y: swH, z: -38, rotY: -Math.PI * 0.5, targetHeight: 1.25 },
-      { id: 'utility_box_01', x: -67, y: swH, z: -40, rotY: 0, targetHeight: 1.25 },
+      { id: 'utility_box_01', x: -43.5, y: swH, z: 16, rotY: Math.PI * 0.5, targetHeight: 1.25, collider: { w: 0.9, d: 0.65, pad: 0.08 } },
+      { id: 'utility_box_01', x: 65, y: swH, z: -38, rotY: -Math.PI * 0.5, targetHeight: 1.25, collider: { w: 0.9, d: 0.65, pad: 0.08 } },
+      { id: 'utility_box_01', x: -67, y: swH, z: -40, rotY: 0, targetHeight: 1.25, collider: { w: 0.9, d: 0.65, pad: 0.08 } },
 
       // Real concrete road barriers framing Timber Depot & service bay
       { id: 'concrete_road_barrier', x: -68, y: swH, z: 21, rotY: Math.PI * 0.5, targetHeight: 0.9, collider: { w: 1.6, d: 0.7 } },
       { id: 'concrete_road_barrier', x: -68, y: swH, z: 24, rotY: Math.PI * 0.5, targetHeight: 0.9, collider: { w: 1.6, d: 0.7 } },
       { id: 'concrete_road_barrier', x: -68, y: swH, z: 4, rotY: Math.PI * 0.5, targetHeight: 0.9, collider: { w: 1.6, d: 0.7 } },
-      { id: 'concrete_road_barrier', x: -127, y: swH, z: 68, rotY: Math.PI * 0.5, targetHeight: 0.9 },
+      { id: 'concrete_road_barrier', x: -127, y: swH, z: 68, rotY: Math.PI * 0.5, targetHeight: 0.9, collider: { w: 1.6, d: 0.7 } },
 
       // Real Craftsman Workshop props right beside Master Craftsman Workshop HQ
       { id: 'tool_cart', x: -20.2, y: swH, z: 13.8, rotY: -Math.PI * 0.35, targetHeight: 1.0, collider: { w: 1.2, d: 0.75 } },
-      { id: 'metal_toolbox', x: -20.4, y: swH, z: 11.4, rotY: 0.25, targetHeight: 0.36 },
+      { id: 'metal_toolbox', x: -20.4, y: swH, z: 11.4, rotY: 0.25, targetHeight: 0.36, collider: { w: 0.65, d: 0.4, pad: 0.05 } },
       { id: 'bench_vice_01', x: -22.2, y: swH + 0.86, z: 15.8, rotY: 0.5, targetHeight: 0.24 },
     ];
 
@@ -1238,6 +1278,8 @@ export function buildMegaCity(
   return {
     root,
     colliders,
+    circleColliders,
+    staticBoxes,
     waterPlumes,
     waterRipples,
     petals,

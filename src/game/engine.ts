@@ -3,8 +3,10 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { ProceduralAudio } from './audio';
 import {
   CAMERA_CONFIG,
+  type CircleCollider,
   type GamePhase,
   type LandmarkDef,
+  PLAYER_CONFIG,
   QUALITY_PROFILES,
   type QualityPreset,
   type ResolvedQuality,
@@ -51,6 +53,8 @@ import {
   findDistrictAt,
   findNearestLandmark,
   resolveQualityPreset,
+  stepNpcWithAvoidance,
+  type TrafficObstacle,
   yawToCompassLabel,
 } from './rules';
 import { createProceduralTextures, type ProceduralTextureSet } from './textures';
@@ -169,7 +173,12 @@ interface PedestrianAgent {
   animator: CharacterAnimator;
   path: ReadonlyArray<{ x: number; z: number }>;
   segIdx: number;
-  t: number;
+  x: number;
+  z: number;
+  yaw: number;
+  radius: number;
+  waitTimer: number;
+  movedSpeed: number;
   speed: number;
   animAccum: number;
 }
@@ -302,6 +311,11 @@ export class MegaCityEngine {
   private playerAnim = new CharacterAnimator();
   private controller = new PlayerController();
   private pedestrians: PedestrianAgent[] = [];
+  private npcColliders: CircleCollider[] = [];
+  private otherNpcBuf: CircleCollider[] = [];
+  private trafficObstacles: TrafficObstacle[] = [];
+  private playerObstacle: TrafficObstacle = { x: 0, z: 0, radius: PLAYER_CONFIG.radius };
+  private playerCircle: CircleCollider = { x: 0, z: 0, r: PLAYER_CONFIG.radius };
   private audio = new ProceduralAudio();
   private envRT: THREE.WebGLRenderTarget;
   private externalPack: ExternalAssetPack | null = null;
@@ -626,12 +640,11 @@ export class MegaCityEngine {
       const t = (i * 0.37) % 1;
       const a = path[segIdx];
       const b = path[(segIdx + 1) % path.length];
-      anchor.position.set(
-        a.x + (b.x - a.x) * t,
-        WORLD_CONFIG.sidewalkHeight,
-        a.z + (b.z - a.z) * t,
-      );
-      anchor.rotation.y = Math.atan2(b.x - a.x, b.z - a.z);
+      const startX = a.x + (b.x - a.x) * t;
+      const startZ = a.z + (b.z - a.z) * t;
+      const startYaw = Math.atan2(b.x - a.x, b.z - a.z);
+      anchor.position.set(startX, WORLD_CONFIG.sidewalkHeight, startZ);
+      anchor.rotation.y = startYaw;
       this.scene.add(anchor);
       this.pedestrians.push({
         anchor,
@@ -639,8 +652,13 @@ export class MegaCityEngine {
         anime: null,
         animator: new CharacterAnimator(),
         path,
-        segIdx,
-        t,
+        segIdx: (segIdx + 1) % path.length,
+        x: startX,
+        z: startZ,
+        yaw: startYaw,
+        radius: 0.42,
+        waitTimer: 0,
+        movedSpeed: 0,
         speed: 1.45 + (i % 4) * 0.22,
         animAccum: 0,
       });
@@ -1153,37 +1171,99 @@ export class MegaCityEngine {
     this.camera.lookAt(-4, 4.6, -14);
   }
 
+  private syncTrafficObstacles(includePlayer: boolean): void {
+    this.trafficObstacles.length = 0;
+    if (includePlayer) {
+      this.playerObstacle.x = this.controller.x;
+      this.playerObstacle.z = this.controller.z;
+      this.playerObstacle.radius = PLAYER_CONFIG.radius;
+      this.trafficObstacles.push(this.playerObstacle);
+    }
+    for (let i = 0; i < this.npcColliders.length; i++) {
+      const nc = this.npcColliders[i];
+      this.trafficObstacles.push({ x: nc.x, z: nc.z, radius: nc.r });
+    }
+  }
+
   private updatePedestrians(dt: number): void {
     const profile = QUALITY_PROFILES[this.resolvedQuality];
+    const activeCount = Math.min(this.pedestrians.length, profile.pedestrianCount);
     const cx = this.camera.position.x;
     const cz = this.camera.position.z;
     const fwdX = -Math.sin(this.controller.camYaw);
     const fwdZ = -Math.cos(this.controller.camYaw);
     const isTitle = this.phase === 'title';
+    const cars = this.traffic.getColliders();
+
+    let playerCircle: CircleCollider | null = null;
+    if (!isTitle) {
+      this.playerCircle.x = this.controller.x;
+      this.playerCircle.z = this.controller.z;
+      this.playerCircle.r = PLAYER_CONFIG.radius;
+      playerCircle = this.playerCircle;
+    }
 
     for (let i = 0; i < this.pedestrians.length; i++) {
       const p = this.pedestrians[i];
-      if (i >= profile.pedestrianCount) {
+      if (i >= activeCount) {
         p.anchor.visible = false;
         continue;
       }
-      const a = p.path[p.segIdx];
-      const b = p.path[(p.segIdx + 1) % p.path.length];
-      const segLen = Math.max(0.1, Math.hypot(b.x - a.x, b.z - a.z));
-      p.t += (p.speed * dt) / segLen;
-      if (p.t >= 1) {
-        p.t -= 1;
+
+      // Build list of other active NPC circles (reused buffer)
+      this.otherNpcBuf.length = 0;
+      for (let j = 0; j < activeCount; j++) {
+        if (j === i) continue;
+        const o = this.pedestrians[j];
+        this.otherNpcBuf.push({ x: o.x, z: o.z, r: o.radius });
+      }
+
+      const goal = p.path[p.segIdx];
+      const res = stepNpcWithAvoidance({
+        index: i,
+        x: p.x,
+        z: p.z,
+        goalX: goal.x,
+        goalZ: goal.z,
+        speed: p.speed,
+        radius: p.radius,
+        waitTimer: p.waitTimer,
+        dt,
+        otherNpcs: this.otherNpcBuf,
+        player: playerCircle,
+        cars,
+        aabbs: this.city.colliders,
+        staticCircles: this.city.circleColliders,
+        staticBoxes: this.city.staticBoxes,
+        worldBound: WORLD_CONFIG.playableBound,
+      });
+
+      p.x = res.x;
+      p.z = res.z;
+      p.yaw = res.yaw;
+      p.waitTimer = res.waitTimer;
+      p.movedSpeed = res.movedSpeed;
+      if (res.reachedGoal) {
         p.segIdx = (p.segIdx + 1) % p.path.length;
       }
-      const c = p.path[p.segIdx];
-      const d = p.path[(p.segIdx + 1) % p.path.length];
-      const nx = c.x + (d.x - c.x) * p.t;
-      const nz = c.z + (d.z - c.z) * p.t;
-      p.anchor.position.set(nx, WORLD_CONFIG.sidewalkHeight, nz);
-      p.anchor.rotation.y = Math.atan2(d.x - c.x, d.z - c.z);
 
-      const dx = nx - cx;
-      const dz = nz - cz;
+      // Keep feet grounded cleanly across sidewalks and any road crossing
+      const absX = Math.abs(p.x);
+      const absZ = Math.abs(p.z);
+      let onRoad = false;
+      for (let r = 0; r < WORLD_CONFIG.roadCenters.length; r++) {
+        const rc = Math.abs(WORLD_CONFIG.roadCenters[r]);
+        if (Math.abs(absX - rc) < 6.5 || Math.abs(absZ - rc) < 6.5) {
+          onRoad = true;
+          break;
+        }
+      }
+      const groundY = onRoad ? 0.02 : WORLD_CONFIG.sidewalkHeight;
+      p.anchor.position.set(p.x, groundY, p.z);
+      p.anchor.rotation.y = p.yaw;
+
+      const dx = p.x - cx;
+      const dz = p.z - cz;
       const distSq = dx * dx + dz * dz;
       const inRange = distSq < 56 * 56;
       // Fast behind-camera cull during gameplay (keep all visible during title sweep)
@@ -1198,12 +1278,20 @@ export class MegaCityEngine {
       if (p.animAccum >= minStep) {
         const stepDt = Math.min(0.1, p.animAccum);
         p.animAccum = 0;
+        const animSpeed = p.movedSpeed > 0.12 ? p.movedSpeed : 0;
         if (p.anime) {
-          p.anime.update(stepDt, p.speed, false);
+          p.anime.update(stepDt, animSpeed, false);
         } else {
-          p.animator.update(p.rig, stepDt, p.speed, false, 0);
+          p.animator.update(p.rig, stepDt, animSpeed, false, 0);
         }
       }
+    }
+
+    // Sync active NPC circle colliders for player collision & traffic braking
+    this.npcColliders.length = 0;
+    for (let i = 0; i < activeCount; i++) {
+      const p = this.pedestrians[i];
+      this.npcColliders.push({ x: p.x, z: p.z, r: p.radius });
     }
   }
 
@@ -1244,8 +1332,9 @@ export class MegaCityEngine {
         this.elapsed += dt;
         this.skyUniforms.uTime.value = this.elapsed;
         this.applyTimeOfDayLighting(dt);
-        this.traffic.update(dt);
         this.updatePedestrians(dt);
+        this.syncTrafficObstacles(false);
+        this.traffic.update(dt, this.trafficObstacles);
         this.particles.update(dt);
         this.syncContractBeaconPosition(this.elapsed);
         if (this.glbPlayer) {
@@ -1325,6 +1414,9 @@ export class MegaCityEngine {
             this.city.colliders,
             this.playerRoot,
             this.traffic.getColliders(),
+            this.city.circleColliders,
+            this.city.staticBoxes,
+            this.npcColliders,
           );
           this.controller.updateCamera(dt, this.camera, false, this.reducedMotion);
 
@@ -1373,8 +1465,9 @@ export class MegaCityEngine {
           }
         }
 
-        this.traffic.update(dt);
         this.updatePedestrians(dt);
+        this.syncTrafficObstacles(true);
+        this.traffic.update(dt, this.trafficObstacles);
 
         // Ambient fountain crest mist sparkles (only when within 55m of Civic Plaza fountain)
         this.mistTimer += dt;

@@ -2,7 +2,10 @@ import * as THREE from 'three';
 
 export type TreeSpecies = 'sakura' | 'oak' | 'golden';
 
-const BASE = import.meta.env.BASE_URL;
+/** Minimum height (meters) of the lowest foliage leaf vertex above ground in local tree space. */
+export const MIN_CANOPY_CLEARANCE_M = 2.25;
+
+const BASE = (import.meta as { env?: { BASE_URL?: string } }).env?.BASE_URL ?? '/';
 
 interface Vec3Like {
   x: number;
@@ -366,6 +369,14 @@ function buildTreePrototypeGeometries(
         [W * 0.5, L, -W * 0.06, 1, 1],
       ];
 
+      // Guarantee lowest leaf vertex stays strictly >= MIN_CANOPY_CLEARANCE_M above ground
+      let minCornerY = Infinity;
+      for (const [cx, cy, cz] of corners) {
+        tmpV.set(cx, cy, cz).applyEuler(quadRotY).applyEuler(anchor.ori).add(anchor.pos);
+        if (tmpV.y < minCornerY) minCornerY = tmpV.y;
+      }
+      const liftY = minCornerY < MIN_CANOPY_CLEARANCE_M ? MIN_CANOPY_CLEARANCE_M - minCornerY : 0;
+
       const flatN = new THREE.Vector3(0, 0.25, 1)
         .normalize()
         .applyEuler(quadRotY)
@@ -374,6 +385,7 @@ function buildTreePrototypeGeometries(
 
       for (const [cx, cy, cz, u, v] of corners) {
         tmpV.set(cx, cy, cz).applyEuler(quadRotY).applyEuler(anchor.ori).add(anchor.pos);
+        tmpV.y += liftY;
         lVerts.push(tmpV.x, tmpV.y, tmpV.z);
         lUvs.push(u, v);
 
@@ -421,33 +433,46 @@ function buildTreePrototypeGeometries(
   return { branchesGeo, leavesGeo, bounds };
 }
 
+/** Measures the lowest leaf vertex Y height (meters) in prototype space for verification tests. */
+export function measureTreeMinLeafY(
+  species: TreeSpecies,
+  seed: number,
+  lodDetail: 'high' | 'mid' = 'high',
+): number {
+  const { branchesGeo, leavesGeo } = buildTreePrototypeGeometries(TREE_SPECS[species], seed, lodDetail);
+  const minY = leavesGeo.boundingBox ? leavesGeo.boundingBox.min.y : 0;
+  branchesGeo.dispose();
+  leavesGeo.dispose();
+  return minY;
+}
+
 /** Species-specific architectural branching blueprints (calibrated in real-world meters). */
 const TREE_SPECS: Record<TreeSpecies, TreeSpec> = {
-  // Sculptural spreading Japanese Cherry Blossom (Yoshino Sakura) ~6.3m tall, wide billowing canopy
+  // Sculptural spreading Japanese Cherry Blossom (Yoshino Sakura) ~7.2m tall, raised canopy (>=2.25m clearance)
   sakura: {
     barkScale: [1.5, 1.3],
     barkTint: 0x6f5a55,
     branch: {
       levels: 2,
-      angle: [0, 52, 46, 36],
+      angle: [0, 48, 42, 34],
       children: [6, 4, 3],
       forceDir: { x: 0, y: 1, z: 0 },
-      forceStrength: -0.012,
-      gnarliness: [0.08, 0.13, 0.15, 0.12],
-      length: [5.6, 3.1, 2.0, 1.0],
-      radius: [0.24, 0.52, 0.48, 0.36],
+      forceStrength: 0.008,
+      gnarliness: [0.07, 0.11, 0.13, 0.1],
+      length: [7.2, 3.0, 1.9, 1.0],
+      radius: [0.24, 0.5, 0.46, 0.34],
       sections: [8, 5, 3, 2],
       segments: [8, 5, 4, 3],
-      start: [0, 0.46, 0.25, 0.2],
-      taper: [0.58, 0.68, 0.85, 0.9],
-      twist: [0.12, -0.08, 0.06, 0],
+      start: [0, 0.62, 0.3, 0.2],
+      taper: [0.56, 0.68, 0.85, 0.9],
+      twist: [0.1, -0.08, 0.06, 0],
     },
     leaves: {
-      angleDeg: 54,
+      angleDeg: 50,
       countPerBranch: 5,
-      start: 0.14,
-      size: 2.25,
-      sizeVariance: 0.28,
+      start: 0.2,
+      size: 2.2,
+      sizeVariance: 0.25,
       subBranchBonus: 3,
       normalRoundness: 0.82,
       innerAo: 0.72,
@@ -456,31 +481,31 @@ const TREE_SPECS: Record<TreeSpecies, TreeSpec> = {
       outerTint: new THREE.Color(0xffe4ed),
     },
   },
-  // Majestic rounded city park Oak ~7.4m tall, deep lush emerald canopy
+  // Majestic rounded city park Oak ~8.0m tall, raised canopy (>=2.25m clearance)
   oak: {
     barkScale: [1.6, 1.2],
     barkTint: 0xc2ae96,
     branch: {
       levels: 2,
-      angle: [0, 48, 44, 34],
+      angle: [0, 45, 42, 32],
       children: [6, 4, 3],
       forceDir: { x: 0, y: 1, z: 0 },
-      forceStrength: 0.012,
-      gnarliness: [0.06, 0.12, 0.15, 0.1],
-      length: [6.7, 3.35, 2.1, 1.0],
-      radius: [0.27, 0.55, 0.5, 0.38],
+      forceStrength: 0.015,
+      gnarliness: [0.06, 0.11, 0.13, 0.1],
+      length: [7.9, 3.2, 2.0, 1.0],
+      radius: [0.26, 0.54, 0.48, 0.36],
       sections: [8, 5, 3, 2],
       segments: [8, 5, 4, 3],
-      start: [0, 0.46, 0.28, 0.2],
-      taper: [0.56, 0.68, 0.86, 0.9],
+      start: [0, 0.62, 0.32, 0.2],
+      taper: [0.55, 0.68, 0.86, 0.9],
       twist: [-0.08, 0.1, 0, 0],
     },
     leaves: {
-      angleDeg: 50,
+      angleDeg: 48,
       countPerBranch: 5,
-      start: 0.14,
-      size: 2.34,
-      sizeVariance: 0.28,
+      start: 0.2,
+      size: 2.28,
+      sizeVariance: 0.25,
       subBranchBonus: 3,
       normalRoundness: 0.8,
       innerAo: 0.64,
@@ -489,31 +514,31 @@ const TREE_SPECS: Record<TreeSpecies, TreeSpec> = {
       outerTint: new THREE.Color(0xf0fad9),
     },
   },
-  // Airy sunlit Golden Aspen / Autumn Birch ~7.0m tall, glowing amber canopy
+  // Airy sunlit Golden Aspen / Autumn Birch ~7.9m tall, raised canopy (>=2.25m clearance)
   golden: {
     barkScale: [1.5, 1.2],
     barkTint: 0xd0c1ad,
     branch: {
       levels: 2,
-      angle: [0, 42, 42, 32],
+      angle: [0, 40, 40, 30],
       children: [6, 4, 2],
       forceDir: { x: 0, y: 1, z: 0 },
-      forceStrength: 0.022,
-      gnarliness: [0.05, 0.09, 0.12, 0.1],
-      length: [6.9, 2.9, 1.8, 0.9],
-      radius: [0.22, 0.5, 0.46, 0.36],
+      forceStrength: 0.025,
+      gnarliness: [0.05, 0.08, 0.11, 0.1],
+      length: [8.0, 2.8, 1.75, 0.9],
+      radius: [0.22, 0.48, 0.44, 0.34],
       sections: [8, 5, 3, 2],
       segments: [8, 5, 4, 3],
-      start: [0, 0.42, 0.26, 0.2],
-      taper: [0.62, 0.7, 0.85, 0.9],
+      start: [0, 0.58, 0.3, 0.2],
+      taper: [0.6, 0.7, 0.85, 0.9],
       twist: [0.06, -0.06, 0, 0],
     },
     leaves: {
-      angleDeg: 46,
+      angleDeg: 44,
       countPerBranch: 5,
-      start: 0.15,
-      size: 2.26,
-      sizeVariance: 0.26,
+      start: 0.2,
+      size: 2.22,
+      sizeVariance: 0.24,
       subBranchBonus: 2,
       normalRoundness: 0.78,
       innerAo: 0.68,
