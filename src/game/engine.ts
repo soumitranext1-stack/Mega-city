@@ -56,6 +56,12 @@ import {
 import { createProceduralTextures, type ProceduralTextureSet } from './textures';
 import { buildMegaCity, type CityWorld } from './world/cityBuilder';
 import { CITY_SPAWN, DISTRICTS, LANDMARKS, PEDESTRIAN_PATHS } from './world/districts';
+import {
+  applyRealPbrTextures,
+  type ExternalAssetPack,
+  loadExternalPropModels,
+  loadUrbanHdri,
+} from './world/externalAssets';
 import { TrafficSystem } from './world/traffic';
 
 export interface HudSnapshot {
@@ -193,7 +199,7 @@ function createSkyDome(): {
     uTime: { value: number };
   };
 } {
-  const geo = new THREE.SphereGeometry(420, 28, 18);
+  const geo = new THREE.SphereGeometry(740, 28, 18);
   const uniforms = {
     uTopColor: { value: new THREE.Color(WORLD_CONFIG.skyZenithHex) },
     uHorizonColor: { value: new THREE.Color(WORLD_CONFIG.skyHorizonHex) },
@@ -298,6 +304,8 @@ export class MegaCityEngine {
   private pedestrians: PedestrianAgent[] = [];
   private audio = new ProceduralAudio();
   private envRT: THREE.WebGLRenderTarget;
+  private externalPack: ExternalAssetPack | null = null;
+  private disposeRealTextures: (() => void) | null = null;
   private skyDome: THREE.Mesh;
   private skyUniforms: {
     uTopColor: { value: THREE.Color };
@@ -446,8 +454,8 @@ export class MegaCityEngine {
     this.city = buildMegaCity(this.mats, maxAniso);
     this.scene.add(this.city.root);
 
-    // 7. Traffic Pool & Zero-GC Particle Pool
-    this.traffic = new TrafficSystem(this.mats, 14);
+    // 7. Traffic Pool & Zero-GC Particle Pool (covers all 3 concentric ring boulevards)
+    this.traffic = new TrafficSystem(this.mats, 22);
     this.scene.add(this.traffic.group);
 
     this.particles = new ParticlePool(96);
@@ -538,6 +546,42 @@ export class MegaCityEngine {
       .catch(() => {
         // Keep upgraded procedural rigs if anime assets fail to load
       });
+
+    // Load real CC0 Poly Haven urban daylight HDRI, 1K PBR textures, glTF street/workshop props & Ferrari GLB
+    void loadUrbanHdri(this.renderer).then((hdriRT) => {
+      if (!hdriRT) return;
+      if (this.disposed) {
+        hdriRT.dispose();
+        return;
+      }
+      const prev = this.envRT;
+      this.envRT = hdriRT;
+      this.scene.environment = hdriRT.texture;
+      prev.dispose();
+    });
+
+    void applyRealPbrTextures(this.mats, maxAniso).then((disposeFn) => {
+      if (this.disposed) {
+        disposeFn();
+        return;
+      }
+      this.disposeRealTextures = disposeFn;
+      if (this.renderer.shadowMap.enabled) {
+        this.renderer.shadowMap.needsUpdate = true;
+      }
+    });
+
+    void loadExternalPropModels(maxAniso, this.isSoftwareGl).then((pack) => {
+      if (this.disposed) {
+        pack.dispose();
+        return;
+      }
+      this.externalPack = pack;
+      this.city.populateExternalProps(pack);
+      if (this.renderer.shadowMap.enabled) {
+        this.renderer.shadowMap.needsUpdate = true;
+      }
+    });
 
     // 11. Apply quality profile & pre-warm shaders on GPU
     this.applyQualityPreset('auto');
@@ -684,6 +728,9 @@ export class MegaCityEngine {
 
     this.fog.density = profile.fogDensity;
     this.traffic.setActiveCount(profile.trafficCount);
+    this.city.petals.setActiveCount(
+      this.resolvedQuality === 'low' ? 95 : this.resolvedQuality === 'balanced' ? 185 : 260,
+    );
     for (let i = 0; i < this.pedestrians.length; i++) {
       this.pedestrians[i].anchor.visible = i < profile.pedestrianCount;
     }
@@ -1201,6 +1248,7 @@ export class MegaCityEngine {
         }
         this.updateTitleCamera(this.elapsed);
         this.updateFountainEffects(dt);
+        this.city.petals.update(dt);
         if (this.renderer.shadowMap.enabled && (!this.lightingSettled || this.shadowFrameCounter % 4 === 0)) {
           this.renderer.shadowMap.needsUpdate = true;
         }
@@ -1377,8 +1425,9 @@ export class MegaCityEngine {
         );
         this.city.updateLandmarkMarkers(this.controller.x, this.controller.z);
 
-        // Animate fountain ripples, overflow waterfall curtain, and aerated plume
+        // Animate fountain ripples, overflow waterfall curtain, aerated plume & falling sakura petals
         this.updateFountainEffects(dt);
+        this.city.petals.update(dt);
 
         // Rotating contract beacon & grounded nearest-landmark ring
         this.syncContractBeaconPosition(this.elapsed);
@@ -1501,6 +1550,8 @@ export class MegaCityEngine {
       p.rig.dispose();
     }
     this.animePack?.dispose();
+    this.externalPack?.dispose();
+    this.disposeRealTextures?.();
     this.mats.dispose();
     this.textures.dispose();
     this.envRT.dispose();

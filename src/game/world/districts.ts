@@ -7,6 +7,9 @@ import { type DistrictMeta, type LandmarkDef } from '../config';
  * apron, surrounded on all four sides by lively dual-lane traffic boulevards.
  */
 export const ROAD_LINES = [-56, 56] as const;
+export const OUTER_ROAD_LINES = [-136, 136] as const;
+export const GRAND_ROAD_LINES = [-216, 216] as const;
+export const ALL_ROAD_LINES = [-216, -136, -56, 56, 136, 216] as const;
 export const ROAD_HALF_WIDTH = 6.5; // 13m total asphalt road width
 export const SIDEWALK_WIDTH = 3.5; // 3.5m elevated pedestrian walkways
 export const BLOCK_EDGE = 46; // where sidewalk ends around central block (56 - 6.5 - 3.5 = 46)
@@ -18,9 +21,9 @@ export const DISTRICTS: readonly DistrictMeta[] = [
     shortLabel: 'Downtown',
     accentHex: '#2F6F9F',
     description: 'Glass curtain-wall towers, corporate plazas, and institutional buyers.',
-    minX: -120,
+    minX: -260,
     maxX: 48,
-    minZ: -120,
+    minZ: -260,
     maxZ: -52,
   },
   {
@@ -30,8 +33,8 @@ export const DISTRICTS: readonly DistrictMeta[] = [
     accentHex: '#C5A25D',
     description: 'Cantilevered concrete and teak villas overlooking the eastern promenade.',
     minX: 48,
-    maxX: 120,
-    minZ: -120,
+    maxX: 260,
+    minZ: -260,
     maxZ: -44,
   },
   {
@@ -40,10 +43,10 @@ export const DISTRICTS: readonly DistrictMeta[] = [
     shortLabel: 'Industrial',
     accentHex: '#C9742A',
     description: 'Artisan workshops, timber yards, sawtooth factories, and supply depots.',
-    minX: -120,
+    minX: -260,
     maxX: -52,
     minZ: -52,
-    maxZ: 120,
+    maxZ: 260,
   },
   {
     id: 'commercial',
@@ -52,7 +55,7 @@ export const DISTRICTS: readonly DistrictMeta[] = [
     accentHex: '#1F7A8C',
     description: 'Glazed retail arcades, cafés, furniture showrooms, and foot traffic.',
     minX: 52,
-    maxX: 120,
+    maxX: 260,
     minZ: -44,
     maxZ: 48,
   },
@@ -63,20 +66,20 @@ export const DISTRICTS: readonly DistrictMeta[] = [
     accentHex: '#6F8F5B',
     description: 'Sunlit brick townhouses, green courtyards, and local homeowners.',
     minX: 52,
-    maxX: 120,
+    maxX: 260,
     minZ: 48,
-    maxZ: 120,
+    maxZ: 260,
   },
   {
     id: 'park',
-    name: 'Central Park & Civic Plaza',
-    shortLabel: 'Civic Plaza',
-    accentHex: '#C5A25D',
-    description: 'Founder’s Fountain, timber pergola walkways, and the starter workshop courtyard.',
+    name: 'Central Park & Sakura Plaza',
+    shortLabel: 'Sakura Plaza',
+    accentHex: '#D87A9A',
+    description: 'Founder’s Fountain, cherry blossom groves, and the starter workshop courtyard.',
     minX: -52,
     maxX: 52,
     minZ: -52,
-    maxZ: 120,
+    maxZ: 260,
   },
 ];
 
@@ -189,7 +192,7 @@ export interface TrafficLoop {
 }
 
 export const TRAFFIC_LOOPS: readonly TrafficLoop[] = [
-  // Counter-clockwise outer lane (right-hand drive around central block)
+  // Counter-clockwise outer lane around central block
   {
     laneOffset: 3.1,
     direction: 1,
@@ -200,7 +203,7 @@ export const TRAFFIC_LOOPS: readonly TrafficLoop[] = [
       { x: 59.1, z: -59.1 },
     ],
   },
-  // Clockwise inner lane
+  // Clockwise inner lane around central block
   {
     laneOffset: -3.1,
     direction: -1,
@@ -209,6 +212,39 @@ export const TRAFFIC_LOOPS: readonly TrafficLoop[] = [
       { x: 52.9, z: -52.9 },
       { x: 52.9, z: 52.9 },
       { x: -52.9, z: 52.9 },
+    ],
+  },
+  // Counter-clockwise grand outer ring boulevard (±136)
+  {
+    laneOffset: 3.1,
+    direction: 1,
+    points: [
+      { x: -139.1, z: -139.1 },
+      { x: -139.1, z: 139.1 },
+      { x: 139.1, z: 139.1 },
+      { x: 139.1, z: -139.1 },
+    ],
+  },
+  // Clockwise grand outer ring boulevard (±136)
+  {
+    laneOffset: -3.1,
+    direction: -1,
+    points: [
+      { x: -132.9, z: -132.9 },
+      { x: 132.9, z: -132.9 },
+      { x: 132.9, z: 132.9 },
+      { x: -132.9, z: 132.9 },
+    ],
+  },
+  // Grand perimeter highway loop (±216)
+  {
+    laneOffset: 3.1,
+    direction: 1,
+    points: [
+      { x: -219.1, z: -219.1 },
+      { x: -219.1, z: 219.1 },
+      { x: 219.1, z: 219.1 },
+      { x: 219.1, z: -219.1 },
     ],
   },
 ];

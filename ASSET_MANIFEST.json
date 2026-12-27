@@ -1,7 +1,7 @@
 {
   "project": "MEGA CITY",
-  "milestone": 2,
-  "version": "0.2.0",
+  "milestone": 3,
+  "version": "0.3.0",
   "rendering": {
     "engine": "Three.js WebGL2",
     "colorSpace": "SRGBColorSpace",
@@ -9,8 +9,8 @@
     "toneMappingExposure": 0.96,
     "sky": "Procedural Rayleigh/Mie gradient dome with drifting FBM cumulus clouds",
     "lighting": "Key DirectionalLight + HemisphereLight + Cool Rim DirectionalLight (soft PCF shadows)",
-    "environmentMap": "Procedural RoomEnvironment via PMREMGenerator",
-    "optimization": ["InstancedMesh", "THREE.LOD", "Chunk Streaming (40m)", "Frustum Culling", "Software-GL Adaptive Scaling"]
+    "environmentMap": "Poly Haven CC0 german_town_street_1k.hdr (PMREM) with RoomEnvironment instant boot fallback",
+    "optimization": ["InstancedMesh", "THREE.LOD", "Chunk Streaming (40m, 380m x 380m city)", "Frustum Culling", "Draco Decoding", "Software-GL Adaptive Scaling"]
   },
   "assets": {
     "pipeline": "src/game/world/assetPipeline.ts",

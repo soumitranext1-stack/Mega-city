@@ -18,18 +18,34 @@ import {
   buildStreetSign,
   buildTownhouse,
   buildTrafficLight,
-  buildTree,
   buildVehicle,
   buildWarehouse,
   buildWayfindingKiosk,
 } from './assets';
-import { BLOCK_EDGE, LANDMARKS, ROAD_HALF_WIDTH, ROAD_LINES } from './districts';
+import {
+  ALL_ROAD_LINES,
+  BLOCK_EDGE,
+  GRAND_ROAD_LINES,
+  LANDMARKS,
+  OUTER_ROAD_LINES,
+  ROAD_HALF_WIDTH,
+  ROAD_LINES,
+} from './districts';
+import { type ExternalAssetPack, instantiateProp, type PropPlacement } from './externalAssets';
+import {
+  buildRealisticTree,
+  createFoliageAssetBank,
+  FallingPetalsSystem,
+  type TreeSpecies,
+} from './foliage';
 
 export interface CityWorld {
   root: THREE.Group;
   colliders: ColliderAABB[];
   waterPlumes: THREE.Object3D[];
   waterRipples: THREE.Mesh[];
+  petals: FallingPetalsSystem;
+  populateExternalProps: (pack: ExternalAssetPack) => void;
   updateStreaming: (playerX: number, playerZ: number, radius: number) => number;
   updateLandmarkMarkers: (playerX: number, playerZ: number) => void;
   dispose: () => void;
@@ -159,35 +175,35 @@ export function buildMegaCity(
     }
   };
 
-  // --- 1. CONTINUOUS BASE TERRAIN & HORIZON RING (never floating in a void) ---
-  const baseGround = new THREE.Mesh(new THREE.PlaneGeometry(760, 760), mats.grass);
+  // --- 1. CONTINUOUS BASE TERRAIN & HORIZON RING (expanded for 520m Mega City) ---
+  const baseGround = new THREE.Mesh(new THREE.PlaneGeometry(1480, 1480), mats.grass);
   baseGround.rotation.x = -Math.PI * 0.5;
   baseGround.position.y = -0.06;
   baseGround.receiveShadow = true;
   root.add(baseGround);
 
-  const coreGround = new THREE.Mesh(new THREE.PlaneGeometry(252, 252), mats.curb);
+  const coreGround = new THREE.Mesh(new THREE.PlaneGeometry(536, 536), mats.curb);
   coreGround.rotation.x = -Math.PI * 0.5;
   coreGround.position.y = -0.02;
   coreGround.receiveShadow = true;
   root.add(coreGround);
 
-  const bay = new THREE.Mesh(new THREE.PlaneGeometry(280, 620), mats.water);
+  const bay = new THREE.Mesh(new THREE.PlaneGeometry(380, 1180), mats.water);
   bay.rotation.x = -Math.PI * 0.5;
-  bay.position.set(275, -0.04, 0);
+  bay.position.set(455, -0.04, 0);
   root.add(bay);
 
-  // Soft rolling coastal headland domes (no sharp triangular cones)
-  const hillGeo = new THREE.SphereGeometry(92, 22, 12, 0, Math.PI * 2, 0, Math.PI * 0.52);
+  // Soft rolling coastal headland domes (pushed out past grand 520m perimeter)
+  const hillGeo = new THREE.SphereGeometry(145, 22, 12, 0, Math.PI * 2, 0, Math.PI * 0.52);
   const hillMat = mats.grass.clone();
   hillMat.color.setHex(0xb8c9a8);
   const hillCoords: Array<[number, number, number, number]> = [
-    [-255, -185, 1.35, 0.24],
-    [-275, 45, 1.55, 0.3],
-    [-235, 235, 1.25, 0.22],
-    [-40, -305, 1.55, 0.24],
-    [135, -310, 1.4, 0.22],
-    [0, 290, 1.65, 0.24],
+    [-445, -325, 1.5, 0.25],
+    [-475, 70, 1.7, 0.3],
+    [-415, 405, 1.4, 0.22],
+    [-55, -495, 1.7, 0.25],
+    [195, -505, 1.55, 0.22],
+    [0, 485, 1.8, 0.25],
   ];
   for (const [hx, hz, sx, sy] of hillCoords) {
     const hill = new THREE.Mesh(hillGeo, hillMat);
@@ -196,8 +212,8 @@ export function buildMegaCity(
     root.add(hill);
   }
 
-  // --- 2. ROAD NETWORK & INSTANCED MARKINGS (Dual-lane boulevards at X/Z = ±56) ---
-  const roadLen = 248;
+  // --- 2. ROAD NETWORK & INSTANCED MARKINGS (3 concentric rings: ±56, ±136, ±216) ---
+  const roadLen = 528;
   const roadW = ROAD_HALF_WIDTH * 2;
   const dashTransforms: Array<{ x: number; y: number; z: number; rotY?: number }> = [];
   const yellowTransforms: Array<{ x: number; y: number; z: number; rotY?: number }> = [];
@@ -206,23 +222,33 @@ export function buildMegaCity(
   const drainTransforms: Array<{ x: number; y: number; z: number; rotY?: number }> = [];
   const stripeTransforms: Array<{ x: number; y: number; z: number; rotY?: number; scaleX?: number; scaleZ?: number }> = [];
 
-  for (const pos of ROAD_LINES) {
+  for (const pos of ALL_ROAD_LINES) {
+    const isOuter = OUTER_ROAD_LINES.includes(pos as (typeof OUTER_ROAD_LINES)[number]);
+    const isGrand = GRAND_ROAD_LINES.includes(pos as (typeof GRAND_ROAD_LINES)[number]);
+    const yBase = isGrand ? 0.006 : isOuter ? 0.008 : 0.01;
     // Both NS and EW roads share exact oriented geometry so wheel tracks & aggregate run ALONG the lane!
     const ns = new THREE.Mesh(new THREE.PlaneGeometry(roadW, roadLen), mats.asphalt);
     ns.rotation.x = -Math.PI * 0.5;
-    ns.position.set(pos, 0.01, 0);
+    ns.position.set(pos, yBase, 0);
     ns.receiveShadow = true;
     root.add(ns);
 
     const ew = new THREE.Mesh(new THREE.PlaneGeometry(roadW, roadLen), mats.asphalt);
     ew.rotation.x = -Math.PI * 0.5;
     ew.rotation.z = Math.PI * 0.5;
-    ew.position.set(0, 0.012, pos);
+    ew.position.set(0, yBase + 0.002, pos);
     ew.receiveShadow = true;
     root.add(ew);
 
-    for (let d = -108; d <= 108; d += 12) {
-      if (Math.abs(Math.abs(d) - 56) < 10) continue;
+    for (let d = -252; d <= 252; d += 12) {
+      // Skip markings inside any intersection box
+      if (
+        Math.abs(Math.abs(d) - 56) < 10 ||
+        Math.abs(Math.abs(d) - 136) < 10 ||
+        Math.abs(Math.abs(d) - 216) < 10
+      ) {
+        continue;
+      }
       // Double solid yellow centerline segments
       yellowTransforms.push({ x: pos - 0.16, y: 0.031, z: d, rotY: 0 });
       yellowTransforms.push({ x: pos + 0.16, y: 0.031, z: d, rotY: 0 });
@@ -233,16 +259,16 @@ export function buildMegaCity(
         edgeTransforms.push({ x: pos + side * (ROAD_HALF_WIDTH - 0.65), y: 0.03, z: d, rotY: 0 });
         edgeTransforms.push({ x: d, y: 0.031, z: pos + side * (ROAD_HALF_WIDTH - 0.65), rotY: Math.PI * 0.5 });
       }
-      // Subtle dashed lane divider reference
-      if (Math.abs(d) % 24 === 0) {
+      // Cast-iron manhole covers & drain grates inside main city grid
+      if (Math.abs(d) % 24 === 0 && Math.abs(d) <= 132 && !isGrand) {
         manholeTransforms.push({ x: pos + 1.8, y: 0.029, z: d + 4 });
         manholeTransforms.push({ x: d - 4, y: 0.03, z: pos - 1.8 });
         drainTransforms.push({ x: pos - (ROAD_HALF_WIDTH - 0.45), y: 0.029, z: d, rotY: 0 });
         drainTransforms.push({ x: d, y: 0.03, z: pos + (ROAD_HALF_WIDTH - 0.45), rotY: Math.PI * 0.5 });
       }
     }
-    // Keep subtle white dashes only near intersections for lane guidance
-    for (const d of [-38, 38]) {
+    // Subtle white lane dashes near major approaches
+    for (const d of [-38, 38, -96, 96, -176, 176]) {
       dashTransforms.push({ x: pos - 3.0, y: 0.032, z: d, rotY: 0 });
       dashTransforms.push({ x: pos + 3.0, y: 0.032, z: d, rotY: 0 });
     }
@@ -338,16 +364,25 @@ export function buildMegaCity(
   ];
   root.add(buildInstancedProps(tactileGeo, mats.tactileYellow, tactileSpots, false, true));
 
-  // Corner block sidewalk pads outside ring road
+  // Mid-ring, outer-ring & grand perimeter sidewalk aprons across 520m city
   const outerPadCenters: Array<[number, number, number, number]> = [
-    [-92, -92, 60, 60],
-    [0, -92, 96, 60],
-    [92, -92, 60, 60],
-    [92, 0, 60, 96],
-    [92, 92, 60, 60],
-    [0, 92, 96, 60],
-    [-92, 0, 60, 96],
-    [-92, 92, 60, 60],
+    [-96, -96, 66, 66],
+    [0, -96, 98, 66],
+    [96, -96, 66, 66],
+    [96, 0, 66, 98],
+    [96, 96, 66, 66],
+    [0, 96, 98, 66],
+    [-96, 0, 66, 98],
+    [-96, 96, 66, 66],
+    // Between ±136 and ±216 ring boulevards + grand outer apron (±240)
+    [-176, 0, 64, 418],
+    [176, 0, 64, 418],
+    [0, -176, 288, 64],
+    [0, 176, 288, 64],
+    [-240, 0, 34, 520],
+    [240, 0, 34, 520],
+    [0, -240, 446, 34],
+    [0, 240, 446, 34],
   ];
   for (const [cx, cz, pw, pd] of outerPadCenters) {
     const pad = new THREE.Mesh(new THREE.BoxGeometry(pw, swH, pd), mats.sidewalk);
@@ -770,42 +805,223 @@ export function buildMegaCity(
     addStatic(buildStreetlight(mats), lx, swH, lz, rot);
   }
 
-  const treeSpots: Array<[number, number, number, number]> = [
-    [22, -26, 1.15, 0x89aa70],
-    [11, -18, 0.92, 0x98b97c],
-    [22, -16, 1.05, 0x7a9c64],
-    [-22, -26, 1.12, 0x8eae75],
-    [-11, -18, 0.95, 0x7f9f69],
-    [18, 22, 1.18, 0x88aa6e],
-    [14, 30, 0.94, 0x9abd80],
-    [-16, 32, 1.02, 0x85a76d],
-    [42, -32, 1.08, 0x84a56c],
-    [42, 32, 0.96, 0x94b578],
-    [-42, -30, 1.04, 0x7d9e66],
-    [68, 60, 1.1, 0x8caf73],
-    [68, -60, 1.05, 0x82a36b],
-    [-14, -68, 1.12, 0x88a970],
-    [14, -68, 1.0, 0x95b67a],
-    [28, 64, 1.06, 0x83a46c],
-    [-28, 64, 0.98, 0x8eb075],
+  // --- 13. REALISTIC 3-TIER LOD TREES (Sakura Cherry Blossom, Oak, Golden) & FALLING PETALS ---
+  const foliageBank = createFoliageAssetBank(maxAnisotropy);
+  const petalSources: Array<{ x: number; z: number; species: TreeSpecies }> = [];
+
+  const placeTree = (x: number, y: number, z: number, scale: number, species: TreeSpecies, seed: number) => {
+    const tree = buildRealisticTree(mats, foliageBank, species, scale, seed);
+    addStatic(tree, x, y, z, (seed * 1.37) % (Math.PI * 2));
+    petalSources.push({ x, z, species });
+    // Ultra-lightweight still-image cross-billboard inside proxyChunk so trees NEVER vanish when chunk streams out!
+    const farProxy = new THREE.Group();
+    const b1 = new THREE.Mesh(foliageBank.billboardGeo, foliageBank.billboardMat[species]);
+    const b2 = new THREE.Mesh(foliageBank.billboardGeo, foliageBank.billboardMat[species]);
+    b2.rotation.y = Math.PI * 0.5;
+    farProxy.add(b1, b2);
+    farProxy.scale.setScalar(scale);
+    farProxy.position.set(x, y, z);
+    farProxy.rotation.y = (seed * 1.37) % (Math.PI * 2);
+    getProxyChunk(x, z).add(farProxy);
+  };
+
+  // Hero Sakura & Lush Oak groves around Founder's Plaza, Cafe Verde & Workshop
+  const heroTreeList: Array<[number, number, number, TreeSpecies]> = [
+    // Iconic Cherry Blossom ring framing Founder's Fountain & spawn promenade
+    [-11.5, 22, 1.08, 'sakura'],
+    [11.5, 22, 1.12, 'sakura'],
+    [-13.5, 6, 1.04, 'sakura'],
+    [13.5, 6, 1.06, 'sakura'],
+    [-11, -18, 1.15, 'sakura'],
+    [11, -18, 1.08, 'sakura'],
+    [-22, -26, 1.16, 'sakura'],
+    [22, -26, 1.18, 'sakura'],
+    // Lush Oak & Golden accents filling Civic Plaza lawns
+    [22, -16, 1.08, 'oak'],
+    [18, 22, 1.2, 'oak'],
+    [14, 30, 0.98, 'golden'],
+    [-16, 32, 1.06, 'oak'],
+    [42, -32, 1.1, 'oak'],
+    [42, 32, 1.02, 'sakura'],
+    [-42, -30, 1.08, 'golden'],
+    [-42, 32, 1.05, 'sakura'],
+    // Sakura Avenue lining mid-ring intersections
+    [68, 60, 1.14, 'oak'],
+    [68, -60, 1.12, 'sakura'],
+    [-14, -68, 1.15, 'sakura'],
+    [14, -68, 1.08, 'sakura'],
+    [28, 64, 1.08, 'oak'],
+    [-28, 64, 1.04, 'sakura'],
   ];
-  for (const [tx, tz, sc, tint] of treeSpots) {
-    addStatic(buildTree(mats, sc, tint), tx, swH, tz, (tx * tz) % Math.PI);
+  for (let i = 0; i < heroTreeList.length; i++) {
+    const [tx, tz, sc, sp] = heroTreeList[i];
+    placeTree(tx, swH, tz, sc, sp, 1000 + i * 31);
   }
 
-  for (let p = -100; p <= 100; p += 28) {
-    addStatic(buildTree(mats, 1.25, 0x82a36a), -114, 0, p, p * 0.1);
-    addStatic(buildTree(mats, 1.2, 0x8cac73), p, 0, 114, p * 0.2);
+  // --- 13b. EXPANDED OUTER RING & GRAND PERIMETER CITY ARCHITECTURE (520m x 520m) ---
+  const outerSkyscrapers: Array<[number, number, number, number, number, 'cool' | 'warm' | 'bronze', string?]> = [
+    [-164, -158, 22, 72, 22, 'cool'],
+    [-96, -166, 26, 86, 22, 'warm', 'HORIZON'],
+    [-34, -166, 22, 78, 20, 'bronze'],
+    [28, -166, 24, 94, 22, 'cool', 'SOVEREIGN'],
+    [92, -166, 20, 64, 20, 'warm'],
+    [-166, -88, 22, 58, 22, 'bronze'],
+    [-166, -24, 20, 48, 20, 'cool'],
+    [166, -158, 20, 52, 20, 'warm'],
+    // Grand Northern Perimeter Skyline (along Z = -240)
+    [-176, -240, 24, 88, 22, 'cool'],
+    [-112, -240, 26, 104, 22, 'bronze', 'ZENITH'],
+    [-46, -240, 24, 82, 22, 'warm'],
+    [18, -240, 28, 118, 24, 'cool', 'APEX PRIME'],
+    [88, -240, 24, 76, 22, 'bronze'],
+    [156, -240, 22, 68, 22, 'warm'],
+  ];
+  for (const [sx, sz, sw, sh, sd, tone, sign] of outerSkyscrapers) {
+    addStatic(
+      buildSkyscraper(mats, {
+        width: sw,
+        depth: sd,
+        height: sh,
+        warm: tone === 'warm',
+        bronze: tone === 'bronze',
+        hasSpire: sh > 80,
+        hasHelipad: sh > 60 && sh <= 80,
+        signLabel: sign,
+        maxAnisotropy,
+      }),
+      sx,
+      swH,
+      sz,
+      0,
+      { w: sw + 2.4, d: sd + 2.4, pad: 0.3 },
+    );
+    const pMat =
+      tone === 'bronze' ? mats.glassTowerBronze : tone === 'warm' ? mats.glassTowerWarm : mats.glassTowerCool;
+    addProxyBox(sx, swH, sz, 0, sw, sh, sd, pMat, { hasSpire: sh > 80 });
   }
 
-  // Distant decorative backdrop towers with stepped crowns & cornice lips for seamless skyline depth
+  // East Waterfront Commercial Strip & Luxury Terrace Expansion
+  const outerRetail: Array<[number, number, number, string, string, number, 'brick' | 'stucco' | 'sand']> = [
+    [162, -26, -Math.PI * 0.5, 'BAYVIEW', 'Bistro & Market', 0x1f6f7e, 'stucco'],
+    [162, 6, -Math.PI * 0.5, 'MARINA LOFT', 'Interior Studio', 0x354b63, 'sand'],
+    [162, 34, -Math.PI * 0.5, 'SOLSTICE', 'Gallery & Design', 0xb64b3a, 'brick'],
+  ];
+  for (const [rx, rz, rot, title, subtitle, awning, facade] of outerRetail) {
+    addStatic(
+      buildRetailBuilding(mats, {
+        width: 15,
+        depth: 11,
+        floors: 2,
+        title,
+        subtitle,
+        awningHex: awning,
+        facadeType: facade,
+        maxAnisotropy,
+      }),
+      rx,
+      swH,
+      rz,
+      rot,
+      { w: 15, d: 11, pad: 0.35 },
+    );
+    const fMat = facade === 'brick' ? mats.brick : facade === 'sand' ? mats.stuccoSand : mats.stuccoLight;
+    addProxyBox(rx, swH, rz, rot, 15, 9.2, 11, fMat, { accentHex: awning });
+  }
+
+  // South-East Outer & Perimeter Residential Avenue Townhouses
+  const outerTowns: Array<[number, number, number, 'brick' | 'stucco' | 'sand']> = [
+    [-40, 162, Math.PI, 'brick'],
+    [-20, 162, Math.PI, 'sand'],
+    [0, 162, Math.PI, 'stucco'],
+    [20, 162, Math.PI, 'brick'],
+    [40, 162, Math.PI, 'stucco'],
+    [82, 162, Math.PI, 'sand'],
+    [102, 162, Math.PI, 'brick'],
+    [162, 82, -Math.PI * 0.5, 'stucco'],
+    [162, 102, -Math.PI * 0.5, 'sand'],
+    [162, 122, -Math.PI * 0.5, 'brick'],
+    // Grand South Avenue townhouses
+    [-28, 240, Math.PI, 'stucco'],
+    [4, 240, Math.PI, 'brick'],
+    [36, 240, Math.PI, 'sand'],
+    [78, 240, Math.PI, 'stucco'],
+    [110, 240, Math.PI, 'brick'],
+    [152, 240, Math.PI, 'sand'],
+  ];
+  for (const [tx, tz, rot, variant] of outerTowns) {
+    addStatic(
+      buildTownhouse(mats, { width: 11, depth: 9.5, floors: 3, variant }),
+      tx,
+      swH,
+      tz,
+      rot,
+      { w: 11, d: 9.5, pad: 0.35 },
+    );
+    const townMat =
+      variant === 'brick' ? mats.brick : variant === 'sand' ? mats.stuccoSand : mats.stuccoLight;
+    addProxyBox(tx, swH, tz, rot, 11, 10.6, 9.5, townMat);
+  }
+
+  // South-West Outer & Perimeter Industrial Logistics Warehouses
+  for (const [wx, wz, rot] of [
+    [-162, 50, Math.PI * 0.5],
+    [-162, 92, Math.PI * 0.5],
+    [-162, 146, Math.PI * 0.5],
+    [-102, 162, Math.PI],
+    [-240, 20, Math.PI * 0.5],
+    [-240, 88, Math.PI * 0.5],
+    [-240, 154, Math.PI * 0.5],
+  ] as const) {
+    addStatic(buildWarehouse(mats), wx, swH, wz, rot, { w: 20, d: 14, pad: 0.4 });
+    addProxyBox(wx, swH, wz, rot, 20, 9.2, 14, mats.concrete);
+  }
+
+  // Additional Luxury Villas overlooking the eastern bay
+  for (const [vx, vz] of [
+    [162, -78],
+    [162, -110],
+    [240, -64],
+    [240, -104],
+    [240, 24],
+    [240, 72],
+  ] as const) {
+    addStatic(buildLuxuryVilla(mats), vx, swH, vz, -Math.PI * 0.5, { w: 18, d: 15, pad: 0.35 });
+    addProxyBox(vx, swH, vz, -Math.PI * 0.5, 18, 7.6, 15, mats.stuccoLight, { accentHex: 0xc5a25d });
+  }
+
+  // Outer Boulevard Streetlamps & Sakura/Oak Tree-Lined Grand Parkways
+  for (const pos of [-104, -32, 32, 104]) {
+    addStatic(buildStreetlight(mats), -127.5, swH, pos, 0);
+    addStatic(buildStreetlight(mats), 127.5, swH, pos, Math.PI);
+    addStatic(buildStreetlight(mats), pos, swH, -127.5, -Math.PI * 0.5);
+    addStatic(buildStreetlight(mats), pos, swH, 127.5, Math.PI * 0.5);
+  }
+  const speciesCycle: readonly TreeSpecies[] = ['sakura', 'oak', 'golden', 'sakura'];
+  let tIdx = 0;
+  for (let p = -188; p <= 188; p += 32) {
+    const sp1 = speciesCycle[tIdx++ % speciesCycle.length];
+    const sp2 = speciesCycle[tIdx++ % speciesCycle.length];
+    placeTree(-188, swH, p, 1.24, sp1, 3000 + tIdx * 17);
+    placeTree(p, swH, 188, 1.22, sp2, 3500 + tIdx * 19);
+    if (Math.abs(p) > 40) {
+      placeTree(148, swH, p, 1.15, p % 64 === 0 ? 'sakura' : 'oak', 4000 + tIdx * 23);
+      placeTree(-228, swH, p, 1.28, 'oak', 4500 + tIdx * 29);
+      placeTree(228, swH, p, 1.2, sp1, 5000 + tIdx * 31);
+    }
+  }
+
+  // Single-draw-call falling cherry blossom petals & drifting leaves system
+  const petals = new FallingPetalsSystem(petalSources, 260);
+  root.add(petals.mesh);
+
+  // Distant decorative backdrop towers beyond the expanded 520m skyline
   const bgSpecs: Array<[number, number, number, number, number, number]> = [
-    [-125, -135, 22, 74, 22, 0],
-    [-65, -148, 24, 62, 20, 1],
-    [5, -155, 28, 92, 22, 2],
-    [62, -145, 20, 52, 20, 0],
-    [-145, -75, 22, 46, 24, 2],
-    [115, -142, 20, 58, 20, 1],
+    [-290, -310, 30, 108, 28, 0],
+    [-160, -328, 32, 92, 26, 1],
+    [15, -340, 36, 128, 30, 2],
+    [145, -325, 30, 86, 26, 0],
+    [-325, -135, 28, 72, 28, 2],
+    [265, -305, 28, 82, 26, 1],
   ];
   for (const [bx, bz, bw, bh, bd, matIdx] of bgSpecs) {
     const towerMat =
@@ -940,6 +1156,71 @@ export function buildMegaCity(
     }
   };
 
+  // --- 15. POPULATE REAL CC0 POLY HAVEN GLTF PROPS & FERRARI SHOWCASE CARS ---
+  const populateExternalProps = (pack: ExternalAssetPack): void => {
+    const placements: PropPlacement[] = [
+      // Hero Ferrari showcase cars (Draco GLB from Three.js official examples)
+      { id: 'ferrari', x: 10, y: swH, z: -64, rotY: Math.PI * 0.25, paintHex: 0xc21e1e, collider: { w: 2.0, d: 4.5, pad: 0.15 } },
+      { id: 'ferrari', x: 86, y: swH, z: -64, rotY: -Math.PI * 0.22, paintHex: 0xd4a42a, collider: { w: 2.0, d: 4.5, pad: 0.15 } },
+      { id: 'ferrari', x: 66, y: swH, z: 6, rotY: 0, paintHex: 0x204d78, collider: { w: 2.0, d: 4.5, pad: 0.15 } },
+
+      // Poly Haven vintage/modern street lamps lining Civic Plaza promenade
+      { id: 'street_lamp_01', x: -8.5, y: swH, z: 16, rotY: Math.PI * 0.5, targetHeight: 4.5 },
+      { id: 'street_lamp_01', x: 8.5, y: swH, z: 16, rotY: -Math.PI * 0.5, targetHeight: 4.5 },
+      { id: 'street_lamp_01', x: -8.5, y: swH, z: -26, rotY: Math.PI * 0.5, targetHeight: 4.5 },
+      { id: 'street_lamp_01', x: 8.5, y: swH, z: -26, rotY: -Math.PI * 0.5, targetHeight: 4.5 },
+
+      // Real painted wooden park benches flanking the fountain approach
+      { id: 'painted_wooden_bench', x: -5.4, y: swH, z: 19, rotY: Math.PI * 0.5, targetHeight: 0.9, collider: { w: 1.2, d: 0.6 } },
+      { id: 'painted_wooden_bench', x: 5.4, y: swH, z: 19, rotY: -Math.PI * 0.5, targetHeight: 0.9, collider: { w: 1.2, d: 0.6 } },
+      { id: 'painted_wooden_bench', x: -5.4, y: swH, z: -20, rotY: Math.PI * 0.5, targetHeight: 0.9, collider: { w: 1.2, d: 0.6 } },
+      { id: 'painted_wooden_bench', x: 5.4, y: swH, z: -20, rotY: -Math.PI * 0.5, targetHeight: 0.9, collider: { w: 1.2, d: 0.6 } },
+
+      // Real planter boxes beside Cafe Verde & Harborfront Arcade
+      { id: 'planter_box_01', x: 24.5, y: swH, z: 17, rotY: 0, targetHeight: 0.65 },
+      { id: 'planter_box_01', x: 24.5, y: swH, z: 27, rotY: 0, targetHeight: 0.65 },
+      { id: 'planter_box_01', x: 74, y: swH, z: -12, rotY: Math.PI * 0.5, targetHeight: 0.65 },
+      { id: 'planter_box_01', x: 74, y: swH, z: 12, rotY: Math.PI * 0.5, targetHeight: 0.65 },
+
+      // Real fire hydrants at major intersection corners
+      { id: 'fire_hydrant', x: -44.2, y: swH, z: 40, rotY: 0, targetHeight: 0.85 },
+      { id: 'fire_hydrant', x: 44.2, y: swH, z: 40, rotY: Math.PI, targetHeight: 0.85 },
+      { id: 'fire_hydrant', x: 44.2, y: swH, z: -40, rotY: Math.PI, targetHeight: 0.85 },
+      { id: 'fire_hydrant', x: -44.2, y: swH, z: -40, rotY: 0, targetHeight: 0.85 },
+
+      // Real metal trash cans around Civic Plaza & Retail Strip
+      { id: 'metal_trash_can', x: -7.5, y: swH, z: 29, rotY: 0, targetHeight: 0.92 },
+      { id: 'metal_trash_can', x: 7.5, y: swH, z: 29, rotY: 0, targetHeight: 0.92 },
+      { id: 'metal_trash_can', x: 66.5, y: swH, z: -9.5, rotY: 0, targetHeight: 0.92 },
+      { id: 'metal_trash_can', x: 24.2, y: swH, z: 22, rotY: 0, targetHeight: 0.92 },
+
+      // Real street utility boxes near intersections
+      { id: 'utility_box_01', x: -43.5, y: swH, z: 16, rotY: Math.PI * 0.5, targetHeight: 1.25 },
+      { id: 'utility_box_01', x: 65, y: swH, z: -38, rotY: -Math.PI * 0.5, targetHeight: 1.25 },
+      { id: 'utility_box_01', x: -67, y: swH, z: -40, rotY: 0, targetHeight: 1.25 },
+
+      // Real concrete road barriers framing Timber Depot & service bay
+      { id: 'concrete_road_barrier', x: -68, y: swH, z: 21, rotY: Math.PI * 0.5, targetHeight: 0.9, collider: { w: 1.6, d: 0.7 } },
+      { id: 'concrete_road_barrier', x: -68, y: swH, z: 24, rotY: Math.PI * 0.5, targetHeight: 0.9, collider: { w: 1.6, d: 0.7 } },
+      { id: 'concrete_road_barrier', x: -68, y: swH, z: 4, rotY: Math.PI * 0.5, targetHeight: 0.9, collider: { w: 1.6, d: 0.7 } },
+      { id: 'concrete_road_barrier', x: -127, y: swH, z: 68, rotY: Math.PI * 0.5, targetHeight: 0.9 },
+
+      // Real Craftsman Workshop props right beside Master Craftsman Workshop HQ
+      { id: 'tool_cart', x: -20.2, y: swH, z: 13.8, rotY: -Math.PI * 0.35, targetHeight: 1.0, collider: { w: 1.2, d: 0.75 } },
+      { id: 'metal_toolbox', x: -20.4, y: swH, z: 11.4, rotY: 0.25, targetHeight: 0.36 },
+      { id: 'bench_vice_01', x: -22.2, y: swH + 0.86, z: 15.8, rotY: 0.5, targetHeight: 0.24 },
+    ];
+
+    for (const pl of placements) {
+      const inst = instantiateProp(pack, pl);
+      if (!inst) continue;
+      addStatic(inst, pl.x, pl.y, pl.z, pl.rotY, pl.collider);
+    }
+    // Re-sync chunk visibility so newly added props obey active streaming radius
+    lastKey = '';
+    updateStreaming(0, 27, Math.max(2, lastRadius));
+  };
+
   updateStreaming(0, 27, 3);
   updateLandmarkMarkers(0, 27);
 
@@ -948,6 +1229,8 @@ export function buildMegaCity(
     colliders,
     waterPlumes,
     waterRipples,
+    petals,
+    populateExternalProps,
     updateStreaming,
     updateLandmarkMarkers,
     dispose: () => {
@@ -959,6 +1242,8 @@ export function buildMegaCity(
           }
         }
       });
+      petals.dispose();
+      foliageBank.dispose();
       for (const m of localMaterials) m.dispose();
       for (const t of localTextures) t.dispose();
       hillMat.dispose();

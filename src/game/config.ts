@@ -15,19 +15,19 @@ export interface QualityProfile {
 }
 
 export const WORLD_CONFIG = {
-  /** Total playable square extent (-120 to +120 on X and Z) */
-  halfSize: 120,
-  size: 240,
+  /** Total playable square extent (-260 to +260 on X and Z) */
+  halfSize: 260,
+  size: 520,
   /** Playable boundary clamp so the player stays inside the curb/promenade */
-  playableBound: 108,
-  /** Chunk streaming cell size (6x6 grid across 240m) */
+  playableBound: 244,
+  /** Chunk streaming cell size (13x13 grid across 520m) */
   chunkSize: 40,
   /** Road dimensions */
-  roadWidth: 12,
+  roadWidth: 13,
   sidewalkWidth: 3.5,
   sidewalkHeight: 0.12,
-  /** Road centerlines along X and Z forming clean modern city blocks */
-  roadCenters: [-80, 0, 80] as readonly number[],
+  /** Road centerlines along X and Z forming 3 concentric city ring boulevards */
+  roadCenters: [-216, -136, -56, 56, 136, 216] as readonly number[],
   /** Player spawn on wide sunlit promenade facing Central Fountain & Downtown skyline */
   spawn: {
     x: -10,
@@ -59,7 +59,7 @@ export const CAMERA_CONFIG = {
   fov: 52,
   runFovBoost: 4.5,
   near: 0.25,
-  far: 620,
+  far: 1100,
   defaultDistance: 7.4,
   minDistance: 4.2,
   maxDistance: 13.5,
@@ -80,31 +80,31 @@ export const QUALITY_PROFILES: Record<ResolvedQuality, QualityProfile> = {
     shadowMapSize: 512,
     shadowFrustum: 24,
     chunkRadius: 1,
-    fogDensity: 0.0042,
-    trafficCount: 5,
-    pedestrianCount: 3,
+    fogDensity: 0.0024,
+    trafficCount: 10,
+    pedestrianCount: 4,
   },
   balanced: {
     label: 'Balanced (Smooth HD)',
     maxPixelRatio: 1.15,
     shadows: true,
     shadowMapSize: 1024,
-    shadowFrustum: 26,
+    shadowFrustum: 28,
     chunkRadius: 2,
-    fogDensity: 0.0031,
-    trafficCount: 7,
-    pedestrianCount: 5,
+    fogDensity: 0.0019,
+    trafficCount: 14,
+    pedestrianCount: 6,
   },
   high: {
     label: 'High (Cinematic)',
     maxPixelRatio: 1.35,
     shadows: true,
     shadowMapSize: 1024,
-    shadowFrustum: 36,
+    shadowFrustum: 38,
     chunkRadius: 2,
-    fogDensity: 0.0024,
-    trafficCount: 10,
-    pedestrianCount: 7,
+    fogDensity: 0.0015,
+    trafficCount: 20,
+    pedestrianCount: 8,
   },
 };
 
