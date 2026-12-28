@@ -67,7 +67,11 @@ import {
   loadUrbanHdri,
   type NatureAssetPack,
 } from './world/externalAssets';
+import { createFilmPipeline, type FilmPipeline } from './postprocessing';
 import { TrafficSystem } from './world/traffic';
+import { installPcssShadows } from './world/snow';
+import { createVolumetricAtmosphere, type VolumetricAtmosphere } from './world/volumetricLight';
+import { type WheelEmitterState, WheelSnowSystem } from './world/wheelSnowParticles';
 
 export interface HudSnapshot {
   phase: GamePhase;
@@ -333,6 +337,11 @@ export class MegaCityEngine {
   private city: CityWorld;
   private traffic: TrafficSystem;
   private particles: ParticlePool;
+  private wheelSnow: WheelSnowSystem;
+  private wheelBuf: WheelEmitterState[] = [];
+  private volumetrics: VolumetricAtmosphere;
+  private filmPipeline: FilmPipeline;
+  private sharpFocusVec = new THREE.Vector3();
   private playerRoot = new THREE.Group();
   private playerRig: HumanoidRig;
   private animePack: AnimeAssetPack | null = null;
@@ -498,23 +507,36 @@ export class MegaCityEngine {
     this.rimLight.position.set(-48, 38, 62);
     this.scene.add(this.rimLight);
 
-    // 5. Procedural PBR textures & shared materials
+    // 5. Upgrade shadow chunk to contact-hardening PCSS (Prompt 6) BEFORE creating materials
+    installPcssShadows();
+
+    // Procedural PBR textures & shared materials
     const maxAniso = this.isSoftwareGl
       ? 1
       : Math.min(8, this.renderer.capabilities.getMaxAnisotropy());
     this.textures = createProceduralTextures(maxAniso);
     this.mats = createCityMaterials(this.textures, this.isSoftwareGl);
 
-    // 6. Build Chunk-Streamed 6-District City
-    this.city = buildMegaCity(this.mats, maxAniso);
+    // 6. Build Chunk-Streamed 6-District City (includes frozen mirror lake & SSS snowbanks)
+    this.city = buildMegaCity(this.mats, maxAniso, this.isSoftwareGl);
     this.scene.add(this.city.root);
 
-    // 7. Traffic Pool & Zero-GC Particle Pool (covers all 3 concentric ring boulevards)
+    // 7. Traffic Pool, Wheel Snow Spray (Prompt 9), Volumetric Haze/Shafts (Prompt 10) & Particle Pool
     this.traffic = new TrafficSystem(this.mats, 22);
     this.scene.add(this.traffic.group);
 
+    this.wheelSnow = new WheelSnowSystem(2400, 180);
+    this.scene.add(this.wheelSnow.group);
+    this.wheelSnow.prewarm(this.traffic.getWheelStates(this.wheelBuf));
+
+    this.volumetrics = createVolumetricAtmosphere();
+    this.scene.add(this.volumetrics.group);
+
     this.particles = new ParticlePool(96);
     this.scene.add(this.particles.mesh);
+
+    // Film post-processing pipeline: Bloom + Velocity Motion Blur + Film Color Grade (Prompts 11 & 12)
+    this.filmPipeline = createFilmPipeline(this.renderer, this.scene, this.camera, w, h);
 
     // 8. Grounded Landmark Beacon Ring & Rotating Active Contract Diamond
     const ringGeo = new THREE.RingGeometry(1.05, 1.32, 32);
@@ -555,11 +577,17 @@ export class MegaCityEngine {
     this.playerRoot.add(this.playerRig.root);
     this.scene.add(this.playerRoot);
     const urlParams = typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : null;
-    if (urlParams?.get('view') === 'road') {
+    const viewParam = urlParams?.get('view');
+    if (viewParam === 'road') {
       // Clear close-up vista framing parked blue sedan (40,2), plowed snowbanks (50), and glossy tyre tracks (52.9) looking toward low evening sun
       this.controller.reset(46.8, 12.5, 0.14);
       this.controller.camYaw = 0.08;
       this.controller.camPitch = 0.28;
+    } else if (viewParam === 'lake') {
+      // Low grazing shoreline angle straight across the frozen mirror lake (25.5, -10.5) toward Meridian/Apex towers & evening sun
+      this.controller.reset(24.5, -3.2, -0.12);
+      this.controller.camYaw = -0.14;
+      this.controller.camPitch = 0.15;
     } else {
       this.controller.reset(CITY_SPAWN.x, CITY_SPAWN.z, CITY_SPAWN.yaw);
     }
@@ -776,8 +804,9 @@ export class MegaCityEngine {
         : Math.min(window.devicePixelRatio || 1, profile.maxPixelRatio);
     this.renderer.setPixelRatio(dpr);
     this.renderer.setSize(w, h, false);
+    this.filmPipeline.setSize(w, h, dpr);
     if (this.phase === 'paused' && !this.webglLost) {
-      this.renderer.render(this.scene, this.camera);
+      this.filmPipeline.render();
     }
   }
 
@@ -947,6 +976,8 @@ export class MegaCityEngine {
     this.mats.glassTowerBronze.emissiveIntensity = dampValue(this.mats.glassTowerBronze.emissiveIntensity, p.windowGlow, lambda, dt);
     const targetFountainGlow = this.timeOfDay === 'dusk' ? 2.4 : this.timeOfDay === 'golden' ? 0.95 : 0.25;
     this.mats.fountainGlow.emissiveIntensity = dampValue(this.mats.fountainGlow.emissiveIntensity, targetFountainGlow, lambda, dt);
+    const targetBeam = this.timeOfDay === 'dusk' ? 0.42 : this.timeOfDay === 'golden' ? 0.28 : 0.08;
+    this.traffic.setHeadlightBeamIntensity(targetBeam);
 
     const converged =
       snap ||
@@ -1414,6 +1445,7 @@ export class MegaCityEngine {
         this.updatePedestrians(dt);
         this.syncTrafficObstacles(false);
         this.traffic.update(dt, this.trafficObstacles);
+        this.wheelSnow.update(dt, this.traffic.getWheelStates(this.wheelBuf));
         this.particles.update(dt);
         this.syncContractBeaconPosition(this.elapsed);
         if (this.glbPlayer) {
@@ -1547,6 +1579,7 @@ export class MegaCityEngine {
         this.updatePedestrians(dt);
         this.syncTrafficObstacles(true);
         this.traffic.update(dt, this.trafficObstacles);
+        this.wheelSnow.update(dt, this.traffic.getWheelStates(this.wheelBuf));
 
         // Ambient fountain crest mist sparkles (only when within 55m of Civic Plaza fountain)
         this.mistTimer += dt;
@@ -1650,7 +1683,33 @@ export class MegaCityEngine {
       }
 
       if (this.phase !== 'paused' || !this.lightingSettled) {
-        this.renderer.render(this.scene, this.camera);
+        this.volumetrics.update(this.elapsed, this.skyUniforms.uSunDir.value, this.sunLight.color);
+        this.city.updateSnowSSS(this.skyUniforms.uSunDir.value, this.sunLight.color);
+        // Planar reflection pass from below the ice plane BEFORE main EffectComposer pass
+        this.city.frozenLake.renderReflection(
+          this.renderer,
+          this.scene,
+          this.camera,
+          this.skyUniforms.uSunDir.value,
+          this.sunLight.color,
+          this.elapsed,
+        );
+        let focus: THREE.Vector3 | null = null;
+        let motionStrength = 0.04; // Keep title sweep crystal sharp like a film postcard
+        if (this.phase === 'playing') {
+          this.sharpFocusVec.set(this.playerRoot.position.x, this.playerRoot.position.y + 1.1, this.playerRoot.position.z);
+          focus = this.sharpFocusVec;
+          const speedRatio = Math.min(1, this.controller.speed / PLAYER_CONFIG.runSpeed);
+          motionStrength = 0.14 + speedRatio * 0.44;
+        }
+        this.filmPipeline.updateMotion(
+          this.camera,
+          focus,
+          this.elapsed,
+          0.96,
+          motionStrength,
+        );
+        this.filmPipeline.render();
       }
     }
 
@@ -1721,6 +1780,9 @@ export class MegaCityEngine {
 
     this.city.dispose();
     this.traffic.dispose();
+    this.wheelSnow.dispose();
+    this.volumetrics.dispose();
+    this.filmPipeline.dispose();
     this.particles.dispose();
     this.glbPlayer?.dispose();
     this.playerRig.dispose();

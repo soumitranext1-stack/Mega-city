@@ -8,6 +8,8 @@ import {
 } from '../rules';
 import { buildVehicle, type VehicleType } from './assets';
 import { TRAFFIC_LOOPS, type TrafficLoop } from './districts';
+import { createHeadlightBeamMaterial } from './volumetricLight';
+import { type WheelEmitterState } from './wheelSnowParticles';
 
 interface TrafficCar {
   group: THREE.Group;
@@ -39,9 +41,12 @@ export class TrafficSystem {
   private activeColliders: DynamicBoxCollider[] = [];
   private activeAgents: TrafficAgentState[] = [];
   private activeCount = 10;
+  private readonly headlightBeamMat: THREE.ShaderMaterial;
+  private elapsed = 0;
 
   constructor(mats: CityMaterials, maxCars = 14) {
     this.group.name = 'traffic_system';
+    this.headlightBeamMat = createHeadlightBeamMaterial(0.28);
 
     // Count how many cars share each loop so initial spawn positions are strictly evenly spaced (zero overlap!)
     const loopCounts = new Array<number>(TRAFFIC_LOOPS.length).fill(0);
@@ -54,7 +59,7 @@ export class TrafficSystem {
       const loopIdx = i % TRAFFIC_LOOPS.length;
       const loop = TRAFFIC_LOOPS[loopIdx];
       const spec = CAR_PALETTE[i % CAR_PALETTE.length];
-      const { group, wheels, halfW, halfL } = buildVehicle(mats, spec.type, spec.hex);
+      const { group, wheels, halfW, halfL } = buildVehicle(mats, spec.type, spec.hex, this.headlightBeamMat);
 
       const segLengths: number[] = [];
       let totalLen = 0;
@@ -127,6 +132,60 @@ export class TrafficSystem {
     return this.activeColliders;
   }
 
+  /** Populates caller-provided buffer with exact world-space emitter positions for all 4 wheels of active cars. */
+  getWheelStates(out: WheelEmitterState[]): WheelEmitterState[] {
+    let idx = 0;
+    for (let i = 0; i < this.activeCount; i++) {
+      const car = this.cars[i];
+      const cx = car.agent.x;
+      const cz = car.agent.z;
+      const cos = car.agent.cos;
+      const sin = car.agent.sin;
+      const speed = car.speed;
+      for (let w = 0; w < car.wheels.length; w++) {
+        const wl = car.wheels[w].position;
+        const wx = cx + wl.x * cos + wl.z * sin;
+        const wz = cz - wl.x * sin + wl.z * cos;
+        let slot = out[idx];
+        if (!slot) {
+          slot = { x: 0, y: 0, z: 0, fx: 0, fz: 1, speed: 0 };
+          out[idx] = slot;
+        }
+        slot.x = wx;
+        slot.y = 0.08;
+        slot.z = wz;
+        slot.fx = sin;
+        slot.fz = cos;
+        slot.speed = speed;
+        idx++;
+      }
+    }
+    out.length = idx;
+    return out;
+  }
+
+  /** Writes the nearest active car world position into `out` for focal motion-blur tracking. */
+  getNearestCarWorldPos(refX: number, refZ: number, out: THREE.Vector3): boolean {
+    let bestDistSq = Number.POSITIVE_INFINITY;
+    let found = false;
+    for (let i = 0; i < this.activeCount; i++) {
+      const a = this.cars[i].agent;
+      const dx = a.x - refX;
+      const dz = a.z - refZ;
+      const d2 = dx * dx + dz * dz;
+      if (d2 < bestDistSq) {
+        bestDistSq = d2;
+        out.set(a.x, 1.0, a.z);
+        found = true;
+      }
+    }
+    return found;
+  }
+
+  setHeadlightBeamIntensity(intensity: number): void {
+    this.headlightBeamMat.uniforms.uIntensity.value = intensity;
+  }
+
   setActiveCount(count: number): void {
     this.activeCount = Math.max(0, Math.min(this.cars.length, count));
     for (let i = 0; i < this.cars.length; i++) {
@@ -186,6 +245,8 @@ export class TrafficSystem {
     }
 
     // 2. Advance vehicles smoothly and spin wheels proportionally to actual ground speed
+    this.elapsed += dt;
+    this.headlightBeamMat.uniforms.uTime.value = this.elapsed;
     for (let i = 0; i < this.activeCount; i++) {
       const car = this.cars[i];
       const step = car.speed * dt;
@@ -201,8 +262,13 @@ export class TrafficSystem {
   }
 
   dispose(): void {
+    const seenGeo = new Set<THREE.BufferGeometry>();
     this.group.traverse((obj) => {
-      if (obj instanceof THREE.Mesh) obj.geometry.dispose();
+      if (obj instanceof THREE.Mesh && !seenGeo.has(obj.geometry)) {
+        seenGeo.add(obj.geometry);
+        obj.geometry.dispose();
+      }
     });
+    this.headlightBeamMat.dispose();
   }
 }

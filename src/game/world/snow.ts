@@ -723,3 +723,133 @@ export function buildTyreTrackRibbons(
 
   return { meshes, materials, geometries };
 }
+
+// ---------------------------------------------------------------------------
+// 6. Contact-Hardening PCSS Soft Shadows (Prompt 6)
+// ---------------------------------------------------------------------------
+
+let pcssInstalled = false;
+
+/**
+ * Upgrades Three.js r188's `SHADOWMAP_TYPE_PCF` `getShadow()` shader chunk with
+ * a blocker-distance-estimated contact-hardening Vogel-disk penumbra filter:
+ * shadows stay crisp near object contact (tyre/trunk base) and grow progressively
+ * softer the further they stretch across the snowy road.
+ * Safe & idempotent; must be called before creating MeshStandard/Physical materials.
+ */
+export function installPcssShadows(): void {
+  if (pcssInstalled) return;
+  const chunk = THREE.ShaderChunk.shadowmap_pars_fragment;
+  if (!chunk.includes('vogelDiskSample( 0, 5, phi )')) return;
+
+  const oldBlock = `				vec2 texelSize = vec2( 1.0 ) / shadowMapSize;
+				vec2 radius = shadowRadius * texelSize;
+				float phi = interleavedGradientNoise( gl_FragCoord.xy ) * PI2;
+				shadow = (
+					texture( shadowMap, vec3( shadowCoord.xy + vogelDiskSample( 0, 5, phi ) * radius, shadowCoord.z ) ) +
+					texture( shadowMap, vec3( shadowCoord.xy + vogelDiskSample( 1, 5, phi ) * radius, shadowCoord.z ) ) +
+					texture( shadowMap, vec3( shadowCoord.xy + vogelDiskSample( 2, 5, phi ) * radius, shadowCoord.z ) ) +
+					texture( shadowMap, vec3( shadowCoord.xy + vogelDiskSample( 3, 5, phi ) * radius, shadowCoord.z ) ) +
+					texture( shadowMap, vec3( shadowCoord.xy + vogelDiskSample( 4, 5, phi ) * radius, shadowCoord.z ) )
+				) * 0.2;`;
+
+  const newBlock = `				vec2 texelSize = vec2( 1.0 ) / shadowMapSize;
+				float phi = interleavedGradientNoise( gl_FragCoord.xy ) * PI2;
+				// Estimate relative blocker distance using stepped depth offsets on the comparison sampler
+				float nearHit = texture( shadowMap, vec3( shadowCoord.xy, max( 0.0, shadowCoord.z - 0.008 ) ) );
+				float midHit  = texture( shadowMap, vec3( shadowCoord.xy, max( 0.0, shadowCoord.z - 0.035 ) ) );
+				float farHit  = texture( shadowMap, vec3( shadowCoord.xy, max( 0.0, shadowCoord.z - 0.095 ) ) );
+				float blockerDist = clamp( ( 1.0 - nearHit ) * 0.22 + midHit * 0.42 + farHit * 0.52, 0.0, 1.0 );
+				// Tight crisp penumbra at contact (~0.55x) -> wide silky soft edge far across the road (~4.2x)
+				vec2 radius = shadowRadius * mix( 0.55, 4.2, blockerDist ) * texelSize;
+				float sum = 0.0;
+				for ( int i = 0; i < 12; i ++ ) {
+					sum += texture( shadowMap, vec3( shadowCoord.xy + vogelDiskSample( i, 12, phi ) * radius, shadowCoord.z ) );
+				}
+				shadow = sum * ( 1.0 / 12.0 );`;
+
+  if (chunk.includes(oldBlock)) {
+    THREE.ShaderChunk.shadowmap_pars_fragment = chunk.replace(oldBlock, newBlock);
+    pcssInstalled = true;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 7. Subsurface Scattering for Translucent Warm-Pink Snowbank Tops (Prompt 8)
+// ---------------------------------------------------------------------------
+
+export interface SnowSSSHandle {
+  update: (sunDir: THREE.Vector3, sunColor: THREE.Color) => void;
+}
+
+/**
+ * Patches a snowbank MeshStandardMaterial so low warm evening sunlight passes
+ * through the thin upper ridges (glowing warm rose-pink from inside) and wraps
+ * softly past the shadow terminator edge.
+ */
+export function applySnowSSS(mat: THREE.MeshStandardMaterial): SnowSSSHandle {
+  const uSunDir = { value: new THREE.Vector3(0.42, 0.16, -0.92).normalize() };
+  const uSunColor = { value: new THREE.Color(0xffaa68) };
+
+  mat.customProgramCacheKey = () => 'snow_bank_sss_v1';
+  mat.onBeforeCompile = (shader) => {
+    shader.uniforms.uSssSunDir = uSunDir;
+    shader.uniforms.uSssSunColor = uSunColor;
+
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+        varying float vBankThin;
+        varying vec3 vSssWorldPos;
+        varying vec3 vSssWorldNormal;`,
+      )
+      .replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+        // Higher crests of plowed banks are thinner & catch backlit sunset glow
+        vBankThin = smoothstep(0.14, 0.68, position.y);
+        vec4 sssWp = modelMatrix * vec4(transformed, 1.0);
+        vSssWorldPos = sssWp.xyz;
+        vSssWorldNormal = normalize(mat3(modelMatrix) * objectNormal);`,
+      );
+
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+        uniform vec3 uSssSunDir;
+        uniform vec3 uSssSunColor;
+        varying float vBankThin;
+        varying vec3 vSssWorldPos;
+        varying vec3 vSssWorldNormal;`,
+      )
+      .replace(
+        '#include <dithering_fragment>',
+        `{
+          vec3 sssN = normalize(vSssWorldNormal);
+          vec3 sssV = normalize(cameraPosition - vSssWorldPos);
+          // Backlit subsurface scattering through thin snowbank crests
+          vec3 sssLight = normalize(uSssSunDir + sssN * 0.42);
+          float backGlow = pow(clamp(dot(-sssV, sssLight), 0.0, 1.0), 2.3);
+          float grazing = pow(1.0 - clamp(abs(dot(sssN, sssV)), 0.0, 1.0), 1.6);
+          // Wrapped diffuse light wrapping past the shadow terminator edge
+          float wrapTerm = clamp((dot(sssN, uSssSunDir) + 0.56) / 1.56, 0.0, 1.0);
+          float shadowWrap = smoothstep(0.0, 0.65, wrapTerm) * (1.0 - clamp(dot(sssN, uSssSunDir), 0.0, 1.0));
+          vec3 pinkGlow = mix(vec3(1.0, 0.40, 0.54), uSssSunColor * vec3(1.08, 0.68, 0.76), 0.36);
+          float crestMask = clamp(vBankThin * 0.96 + grazing * 0.40, 0.0, 1.25);
+          gl_FragColor.rgb += pinkGlow * (backGlow * 0.72 + shadowWrap * 0.28) * crestMask;
+        }
+        #include <dithering_fragment>`,
+      );
+  };
+  mat.needsUpdate = true;
+
+  return {
+    update: (sunDir, sunColor) => {
+      uSunDir.value.copy(sunDir).normalize();
+      uSunColor.value.copy(sunColor);
+    },
+  };
+}
+

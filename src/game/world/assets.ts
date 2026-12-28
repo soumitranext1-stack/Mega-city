@@ -3,6 +3,7 @@ import { type CityMaterials } from '../materials';
 import { applySnowPatchShader } from './snow';
 import { createRoadSignTexture, createSignTexture } from '../textures';
 import { createDistanceLod } from './assetPipeline';
+import { buildHeadlightBeams } from './volumetricLight';
 
 /** Helper to place a mesh with its bottom sitting flush at yBase. */
 function boxPart(
@@ -1091,6 +1092,7 @@ export function buildVehicle(
   mats: CityMaterials,
   type: VehicleType,
   paintHex: number,
+  beamMat?: THREE.ShaderMaterial,
 ): { group: THREE.Group; wheels: THREE.Mesh[]; halfW: number; halfL: number } {
   const g = new THREE.Group();
   const bodyMat = getVehiclePaintMaterial(paintHex);
@@ -1113,13 +1115,13 @@ export function buildVehicle(
   // Upper cabin / cargo box
   if (type === 'van') {
     g.add(boxPart(width - 0.08, 1.25, length - 1.2, bodyMat, 0, wheelR * 0.78 + lowerH, -0.55, true, false));
-    g.add(boxPart(width - 0.24, 0.72, 0.88, mats.paintedSteelDark, 0, wheelR * 0.78 + lowerH + 0.18, length * 0.5 - 0.95, false, false));
+    g.add(boxPart(width - 0.24, 0.72, 0.88, mats.paintedSteelDark, 0, wheelR * 0.78 + lowerH + 0.18, length * 0.5 - 0.95, true, false));
   } else {
     const cabLen = type === 'suv' ? length * 0.68 : length * 0.5;
     const cabH = type === 'suv' ? 0.78 : 0.62;
     const cabZ = type === 'suv' ? -0.3 : -0.18;
-    g.add(boxPart(width - 0.2, cabH, cabLen, mats.paintedSteelDark, 0, wheelR * 0.78 + lowerH, cabZ, false, false));
-    g.add(boxPart(width - 0.24, 0.1, cabLen - 0.32, bodyMat, 0, wheelR * 0.78 + lowerH + cabH, cabZ, false, false));
+    g.add(boxPart(width - 0.2, cabH, cabLen, mats.paintedSteelDark, 0, wheelR * 0.78 + lowerH, cabZ, true, false));
+    g.add(boxPart(width - 0.24, 0.1, cabLen - 0.32, bodyMat, 0, wheelR * 0.78 + lowerH + cabH, cabZ, true, false));
   }
 
   // Front & rear bumpers (contact shadow covers ground; skip shadow pass)
@@ -1132,12 +1134,16 @@ export function buildVehicle(
   }
 
   // Headlights (+Z front) & taillights (-Z rear)
+  const lensY = wheelR * 0.78 + lowerH * 0.58;
   for (const sx of [-width * 0.34, width * 0.34]) {
-    g.add(boxPart(0.36, 0.16, 0.08, mats.headlightGlow, sx, wheelR * 0.78 + lowerH * 0.58, length * 0.5 + 0.03, false, false));
-    g.add(boxPart(0.4, 0.14, 0.08, mats.taillightGlow, sx, wheelR * 0.78 + lowerH * 0.58, -length * 0.5 - 0.03, false, false));
+    g.add(boxPart(0.36, 0.16, 0.08, mats.headlightGlow, sx, lensY, length * 0.5 + 0.03, false, false));
+    g.add(boxPart(0.4, 0.14, 0.08, mats.taillightGlow, sx, lensY, -length * 0.5 - 0.03, false, false));
+  }
+  if (beamMat) {
+    g.add(buildHeadlightBeams(beamMat, width * 0.34, lensY + 0.06, length * 0.5 + 0.07, 11.5));
   }
 
-  // Four wheels with alloy hubcaps (no wheel shadow casting)
+  // Four wheels with alloy hubcaps (cast shadows for crisp wheel-to-ground contact darkening)
   const wheels: THREE.Mesh[] = [];
   const wheelGeo = new THREE.CylinderGeometry(wheelR, wheelR, 0.26, 12);
   wheelGeo.rotateZ(Math.PI * 0.5);
@@ -1150,6 +1156,7 @@ export function buildVehicle(
     for (const sz of [-1, 1]) {
       const wheel = new THREE.Mesh(wheelGeo, mats.tireRubber);
       wheel.position.set(sx * xOff, wheelR, sz * zOff);
+      wheel.castShadow = true;
       const rim = new THREE.Mesh(rimGeo, mats.stainlessSteel);
       wheel.add(rim);
       g.add(wheel);

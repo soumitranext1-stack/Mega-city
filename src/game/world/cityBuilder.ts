@@ -50,8 +50,10 @@ import {
   mountRealNatureAssets,
   type PlanterUpgradeHandle,
 } from './landscaping';
+import { createFrozenLake, type FrozenLakeHandle } from './frozenLake';
 import {
   applySnowPatchShader,
+  applySnowSSS,
   buildSnowBanksAlongRoads,
   buildTyreTrackRibbons,
   createSnowTexturePack,
@@ -66,6 +68,8 @@ export interface CityWorld {
   waterRipples: THREE.Mesh[];
   petals: FallingPetalsSystem;
   foliageBank: FoliageAssetBank;
+  frozenLake: FrozenLakeHandle;
+  updateSnowSSS: (sunDir: THREE.Vector3, sunColor: THREE.Color) => void;
   syncLawnTextures: () => void;
   populateExternalProps: (pack: ExternalAssetPack, renderer?: THREE.WebGLRenderer) => void;
   populateNatureAssets: (renderer: THREE.WebGLRenderer, pack: NatureAssetPack) => void;
@@ -82,6 +86,7 @@ export interface CityWorld {
 export function buildMegaCity(
   mats: CityMaterials,
   maxAnisotropy: number,
+  isSoftwareGl = false,
 ): CityWorld {
   const root = new THREE.Group();
   const colliders: ColliderAABB[] = [];
@@ -301,6 +306,7 @@ export function buildMegaCity(
     metalness: 0.02,
     envMapIntensity: 1.35,
   });
+  const snowSSS = applySnowSSS(snowBankMat);
   localMaterials.push(snowBankMat);
 
   // Dedicated snowy/icy roadbed material (protected from async applyRealPbrTextures overwrite!)
@@ -311,8 +317,8 @@ export function buildMegaCity(
     normalScale: new THREE.Vector2(1.45, 1.45),
     roughnessMap: snowPack.roadRoughnessMap,
     roughness: 1.0, // Icy streaks ~0.20 catch evening sky, loose shoulder snow ~0.90 stays matte
-    metalness: 0.06,
-    envMapIntensity: 1.75,
+    metalness: 0.05,
+    envMapIntensity: 1.22,
   });
   localMaterials.push(snowRoadMat);
 
@@ -513,6 +519,20 @@ export function buildMegaCity(
 
   // Lumpy plowed snowbanks along both curbs of the inner (±56) and outer (±136) boulevards (gaps at intersections!)
   buildSnowBanksAlongRoads([...ROAD_LINES, ...OUTER_ROAD_LINES], swH, snowBankMat, getChunk);
+
+  // Real planar-reflection frozen mirror lake on open North-East Civic Plaza strip (Prompt 7)
+  const frozenLake = createFrozenLake({
+    cx: 25.5,
+    cz: -10.5,
+    rx: 8.6,
+    rz: 5.8,
+    y: swH + 0.032,
+    rimMat: mats.granite,
+    maxAnisotropy,
+    isSoftwareGl,
+  });
+  root.add(frozenLake.group);
+
   const centralPad = new THREE.Mesh(
     new THREE.BoxGeometry(BLOCK_EDGE * 2, swH, BLOCK_EDGE * 2),
     mats.sidewalk,
@@ -1541,6 +1561,8 @@ export function buildMegaCity(
     waterRipples,
     petals,
     foliageBank,
+    frozenLake,
+    updateSnowSSS: snowSSS.update,
     syncLawnTextures,
     populateExternalProps,
     populateNatureAssets,
@@ -1549,6 +1571,7 @@ export function buildMegaCity(
     dispose: () => {
       disposeMountedNature?.();
       for (const imp of propImpostors) imp.dispose();
+      frozenLake.dispose();
       root.traverse((obj) => {
         if (obj instanceof THREE.Mesh || obj instanceof THREE.InstancedMesh) {
           if (!obj.userData.sharedTreeGeo && !obj.userData.sharedImpostor) {
