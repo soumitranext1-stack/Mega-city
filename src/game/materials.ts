@@ -233,8 +233,8 @@ export function createCityMaterials(
       emissiveMap: tex.glassEmissive,
       emissiveIntensity: 0,
       roughness: 1.0,
-      metalness: 0.86,
-      envMapIntensity: 1.45,
+      metalness: 0.88,
+      envMapIntensity: 1.75,
     }),
   );
 
@@ -250,8 +250,8 @@ export function createCityMaterials(
       emissiveMap: tex.glassWarmEmissive,
       emissiveIntensity: 0,
       roughness: 1.0,
-      metalness: 0.82,
-      envMapIntensity: 1.38,
+      metalness: 0.84,
+      envMapIntensity: 1.65,
     }),
   );
 
@@ -267,20 +267,20 @@ export function createCityMaterials(
       emissiveMap: tex.glassBronzeEmissive,
       emissiveIntensity: 0,
       roughness: 1.0,
-      metalness: 0.85,
-      envMapIntensity: 1.4,
+      metalness: 0.86,
+      envMapIntensity: 1.68,
     }),
   );
 
   const storeGlass = reg(
     new THREE.MeshStandardMaterial({
       color: 0x7da6bd,
-      roughness: 0.08,
-      metalness: 0.28,
+      roughness: 0.06,
+      metalness: 0.32,
       transparent: true,
-      opacity: isSoftwareGl ? 0.46 : 0.4,
+      opacity: isSoftwareGl ? 0.5 : 0.44,
       depthWrite: false,
-      envMapIntensity: 1.35,
+      envMapIntensity: 1.7,
     }),
   );
 
@@ -590,19 +590,23 @@ export function createCityMaterials(
 
   const tireRubber = reg(
     new THREE.MeshStandardMaterial({
-      color: 0x1c1f22,
-      roughness: 0.88,
-      metalness: 0.02,
-      envMapIntensity: 0.3,
+      color: 0x1d2026,
+      roughness: 0.95,
+      metalness: 0.0,
+      envMapIntensity: 0.12,
     }),
   );
 
   const contactShadow = reg(
     new THREE.MeshBasicMaterial({
+      color: 0x6f88ad,
       map: tex.contactShadow,
       transparent: true,
       depthWrite: false,
-      opacity: 0.72,
+      opacity: 0.85,
+      polygonOffset: true,
+      polygonOffsetFactor: -4,
+      polygonOffsetUnits: -4,
     }),
   );
 

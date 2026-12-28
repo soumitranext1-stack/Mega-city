@@ -50,6 +50,12 @@ import {
   mountRealNatureAssets,
   type PlanterUpgradeHandle,
 } from './landscaping';
+import {
+  applySnowPatchShader,
+  buildSnowBanksAlongRoads,
+  buildTyreTrackRibbons,
+  createSnowTexturePack,
+} from './snow';
 
 export interface CityWorld {
   root: THREE.Group;
@@ -217,14 +223,137 @@ export function buildMegaCity(
     }
   };
 
+  // --- 0. WINTER PROCEDURAL SNOW, ICE, TYRE-TRACK & BLUE-GREY AO PACK ---
+  const snowPack = createSnowTexturePack(maxAnisotropy);
+  mats.contactShadow.map = snowPack.carContactAO;
+  mats.contactShadow.color.setHex(0xffffff);
+  mats.contactShadow.opacity = 0.88;
+  mats.contactShadow.needsUpdate = true;
+
+  // Ground snow blanket material: layered noise color, fine grain normal, ice ~0.20 / snow ~0.90 roughness!
+  const snowGroundColor = snowPack.colorMap.clone();
+  snowGroundColor.repeat.set(92, 92);
+  snowGroundColor.needsUpdate = true;
+  const snowGroundNormal = snowPack.normalMap.clone();
+  snowGroundNormal.repeat.set(92, 92);
+  snowGroundNormal.needsUpdate = true;
+  const snowGroundRough = snowPack.roughnessMap.clone();
+  snowGroundRough.repeat.set(92, 92);
+  snowGroundRough.needsUpdate = true;
+  localTextures.push(snowGroundColor, snowGroundNormal, snowGroundRough);
+
+  const snowGroundMat = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    map: snowGroundColor,
+    normalMap: snowGroundNormal,
+    normalScale: new THREE.Vector2(1.45, 1.45),
+    roughnessMap: snowGroundRough,
+    roughness: 1.0, // Driven by roughnessMap: ice ~0.20, loose snow ~0.90
+    metalness: 0.04,
+    envMapIntensity: 1.65,
+  });
+  localMaterials.push(snowGroundMat);
+
+  // Core city snow-ice apron (broad organic drifts & icy puddles catching the pink/blue evening sky)
+  const snowApronColor = snowPack.colorMap.clone();
+  snowApronColor.repeat.set(22, 22);
+  snowApronColor.needsUpdate = true;
+  const snowApronNormal = snowPack.normalMap.clone();
+  snowApronNormal.repeat.set(22, 22);
+  snowApronNormal.needsUpdate = true;
+  const snowApronRough = snowPack.roughnessMap.clone();
+  snowApronRough.repeat.set(22, 22);
+  snowApronRough.needsUpdate = true;
+  localTextures.push(snowApronColor, snowApronNormal, snowApronRough);
+
+  const snowApronMat = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    map: snowApronColor,
+    normalMap: snowApronNormal,
+    normalScale: new THREE.Vector2(1.55, 1.55),
+    roughnessMap: snowApronRough,
+    roughness: 1.0,
+    metalness: 0.05,
+    envMapIntensity: 1.9,
+  });
+  localMaterials.push(snowApronMat);
+
+  // Sculpted plowed snowbank material (vertexColors carry soft blue-grey ground contact AO!)
+  const snowBankColor = snowPack.colorMap.clone();
+  snowBankColor.repeat.set(4, 4);
+  snowBankColor.needsUpdate = true;
+  const snowBankNormal = snowPack.normalMap.clone();
+  snowBankNormal.repeat.set(4, 4);
+  snowBankNormal.needsUpdate = true;
+  const snowBankRough = snowPack.roughnessMap.clone();
+  snowBankRough.repeat.set(4, 4);
+  snowBankRough.needsUpdate = true;
+  localTextures.push(snowBankColor, snowBankNormal, snowBankRough);
+
+  const snowBankMat = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    vertexColors: true,
+    map: snowBankColor,
+    normalMap: snowBankNormal,
+    normalScale: new THREE.Vector2(1.55, 1.55),
+    roughnessMap: snowBankRough,
+    roughness: 1.0,
+    metalness: 0.02,
+    envMapIntensity: 1.35,
+  });
+  localMaterials.push(snowBankMat);
+
+  // Dedicated snowy/icy roadbed material (protected from async applyRealPbrTextures overwrite!)
+  const snowRoadMat = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    map: snowPack.roadColorMap,
+    normalMap: snowPack.roadNormalMap,
+    normalScale: new THREE.Vector2(1.45, 1.45),
+    roughnessMap: snowPack.roadRoughnessMap,
+    roughness: 1.0, // Icy streaks ~0.20 catch evening sky, loose shoulder snow ~0.90 stays matte
+    metalness: 0.06,
+    envMapIntensity: 1.75,
+  });
+  localMaterials.push(snowRoadMat);
+
+  // Dust plaza stone, promenade & park turf with the same shared layered-noise snow patch shader
+  applySnowPatchShader(mats.sidewalk, {
+    cacheKey: 'sidewalk_snow',
+    noiseScale: 0.14,
+    normalThreshold: 0.14,
+    strength: 0.84,
+    snowRoughness: 0.9,
+  });
+  applySnowPatchShader(mats.promenade, {
+    cacheKey: 'promenade_snow',
+    noiseScale: 0.22,
+    normalThreshold: 0.24,
+    strength: 0.58,
+    snowRoughness: 0.9,
+  });
+
+  // Soft blue-grey contact AO decal material for the base of every tree (never black!)
+  const treeAOMat = new THREE.MeshBasicMaterial({
+    map: snowPack.treeContactAO,
+    transparent: true,
+    depthWrite: false,
+    opacity: 0.85,
+    polygonOffset: true,
+    polygonOffsetFactor: -3,
+    polygonOffsetUnits: -3,
+  });
+  localMaterials.push(treeAOMat);
+  const treeAOGeo = new THREE.PlaneGeometry(3.2, 3.2);
+  treeAOGeo.rotateX(-Math.PI * 0.5);
+
   // --- 1. CONTINUOUS BASE TERRAIN & HORIZON RING (expanded for 520m Mega City) ---
-  const baseGround = new THREE.Mesh(new THREE.PlaneGeometry(1480, 1480), mats.grass);
+  const baseGround = new THREE.Mesh(new THREE.PlaneGeometry(1480, 1480), snowGroundMat);
   baseGround.rotation.x = -Math.PI * 0.5;
   baseGround.position.y = -0.06;
   baseGround.receiveShadow = true;
   root.add(baseGround);
 
-  const coreGround = new THREE.Mesh(new THREE.PlaneGeometry(536, 536), mats.curb);
+  const coreGround = new THREE.Mesh(new THREE.PlaneGeometry(536, 536), snowApronMat);
   coreGround.rotation.x = -Math.PI * 0.5;
   coreGround.position.y = -0.02;
   coreGround.receiveShadow = true;
@@ -235,10 +364,10 @@ export function buildMegaCity(
   bay.position.set(455, -0.04, 0);
   root.add(bay);
 
-  // Soft rolling coastal headland domes (pushed out past grand 520m perimeter)
+  // Soft rolling snow-covered coastal headland domes (pushed out past grand 520m perimeter)
   const hillGeo = new THREE.SphereGeometry(145, 22, 12, 0, Math.PI * 2, 0, Math.PI * 0.52);
-  const hillMat = mats.grass.clone();
-  hillMat.color.setHex(0xb8c9a8);
+  const hillMat = snowGroundMat.clone();
+  hillMat.color.setHex(0xdce6f5);
   const hillCoords: Array<[number, number, number, number]> = [
     [-445, -325, 1.5, 0.25],
     [-475, 70, 1.7, 0.3],
@@ -254,7 +383,7 @@ export function buildMegaCity(
     root.add(hill);
   }
 
-  // --- 2. ROAD NETWORK & INSTANCED MARKINGS (3 concentric rings: ±56, ±136, ±216) ---
+  // --- 2. ROAD NETWORK, SNOW/ICE ROADBED, TYRE TRACKS & INSTANCED MARKINGS ---
   const roadLen = 528;
   const roadW = ROAD_HALF_WIDTH * 2;
   const dashTransforms: Array<{ x: number; y: number; z: number; rotY?: number }> = [];
@@ -268,14 +397,14 @@ export function buildMegaCity(
     const isOuter = OUTER_ROAD_LINES.includes(pos as (typeof OUTER_ROAD_LINES)[number]);
     const isGrand = GRAND_ROAD_LINES.includes(pos as (typeof GRAND_ROAD_LINES)[number]);
     const yBase = isGrand ? 0.006 : isOuter ? 0.008 : 0.01;
-    // Both NS and EW roads share exact oriented geometry so wheel tracks & aggregate run ALONG the lane!
-    const ns = new THREE.Mesh(new THREE.PlaneGeometry(roadW, roadLen), mats.asphalt);
+    // Snowy/icy roadbed with pressed grain normal & ice 0.2 / snow 0.9 roughness map
+    const ns = new THREE.Mesh(new THREE.PlaneGeometry(roadW, roadLen), snowRoadMat);
     ns.rotation.x = -Math.PI * 0.5;
     ns.position.set(pos, yBase, 0);
     ns.receiveShadow = true;
     root.add(ns);
 
-    const ew = new THREE.Mesh(new THREE.PlaneGeometry(roadW, roadLen), mats.asphalt);
+    const ew = new THREE.Mesh(new THREE.PlaneGeometry(roadW, roadLen), snowRoadMat);
     ew.rotation.x = -Math.PI * 0.5;
     ew.rotation.z = Math.PI * 0.5;
     ew.position.set(0, yBase + 0.002, pos);
@@ -375,8 +504,15 @@ export function buildMegaCity(
   arrowGeo.rotateX(-Math.PI * 0.5);
   root.add(buildInstancedProps(arrowGeo, mats.roadStripe, arrowTransforms, false, false));
 
+  // Continuous pressed dual-wheel tyre-track ribbons along EVERY traffic lane (normal map + blue-grey AO + icy ruts!)
+  const tyreTracks = buildTyreTrackRibbons(snowPack, root);
+  localMaterials.push(...tyreTracks.materials);
+
   // --- 3. ELEVATED SIDEWALKS, GRANITE CURBS & TACTILE RAMPS (Y = 0.12) ---
   const swH = WORLD_CONFIG.sidewalkHeight;
+
+  // Lumpy plowed snowbanks along both curbs of the inner (±56) and outer (±136) boulevards (gaps at intersections!)
+  buildSnowBanksAlongRoads([...ROAD_LINES, ...OUTER_ROAD_LINES], swH, snowBankMat, getChunk);
   const centralPad = new THREE.Mesh(
     new THREE.BoxGeometry(BLOCK_EDGE * 2, swH, BLOCK_EDGE * 2),
     mats.sidewalk,
@@ -472,36 +608,30 @@ export function buildMegaCity(
   );
   const syncLawnTextures = (): void => {
     for (const item of lawnRes.lawnMaterials) {
-      // Keep crisp manicured park lawn CanvasTexture as albedo so mowed bands & clover never mipmap flat;
-      // layer real scanned Grass005 normal/roughness/AO maps for close-up micro-blade sunlight relief!
-      if (mats.grass.normalMap) {
-        const t = mats.grass.normalMap.clone();
-        t.repeat.set(item.repeatX * 2, item.repeatY * 2);
-        t.needsUpdate = true;
-        item.mat.normalMap = t;
-        item.mat.normalScale.set(1.25, 1.25);
-        localTextures.push(t);
-      }
-      if (mats.grass.roughnessMap) {
-        const t = mats.grass.roughnessMap.clone();
-        t.repeat.set(item.repeatX * 2, item.repeatY * 2);
-        t.needsUpdate = true;
-        item.mat.roughnessMap = t;
-        localTextures.push(t);
-      }
-      if (mats.grass.aoMap) {
-        const t = mats.grass.aoMap.clone();
-        t.repeat.set(item.repeatX * 2, item.repeatY * 2);
-        t.channel = 0;
-        t.needsUpdate = true;
-        item.mat.aoMap = t;
-        item.mat.aoMapIntensity = 0.45;
-        localTextures.push(t);
-      }
+      // Blanket the civic lawns in layered snow with fine crystalline grain & ice patches (0.20 / 0.90)
+      const col = snowPack.colorMap.clone();
+      col.repeat.set(Math.max(2, item.repeatX * 0.5), Math.max(2, item.repeatY * 0.5));
+      col.needsUpdate = true;
+      const nor = snowPack.normalMap.clone();
+      nor.repeat.set(Math.max(2, item.repeatX * 0.5), Math.max(2, item.repeatY * 0.5));
+      nor.needsUpdate = true;
+      const rgh = snowPack.roughnessMap.clone();
+      rgh.repeat.set(Math.max(2, item.repeatX * 0.5), Math.max(2, item.repeatY * 0.5));
+      rgh.needsUpdate = true;
+      item.mat.map = col;
+      item.mat.normalMap = nor;
+      item.mat.normalScale.set(1.5, 1.5);
+      item.mat.roughnessMap = rgh;
+      item.mat.roughness = 1.0;
+      item.mat.metalness = 0.04;
+      item.mat.envMapIntensity = 1.6;
       item.mat.color.setHex(0xffffff);
       item.mat.needsUpdate = true;
+      localTextures.push(col, nor, rgh);
     }
   };
+  // Apply snow blanket immediately on initial build so lawns match the winter world before async textures resolve
+  syncLawnTextures();
 
   // Decorative dark granite plaza medallion rings around Founder's Fountain
   const innerPlazaRing = new THREE.Mesh(new THREE.RingGeometry(8.2, 11.4, 40), mats.granite);
@@ -555,6 +685,22 @@ export function buildMegaCity(
     ewTexAO.needsUpdate = true;
     runnerMatEW.aoMap = ewTexAO;
   }
+
+  // Apply shared layered-noise snow patches onto cloned promenade runners (clone() drops onBeforeCompile!)
+  applySnowPatchShader(runnerMatNS, {
+    cacheKey: 'runner_ns_snow',
+    noiseScale: 0.22,
+    normalThreshold: 0.30,
+    strength: 0.62,
+    snowRoughness: 0.9,
+  });
+  applySnowPatchShader(runnerMatEW, {
+    cacheKey: 'runner_ew_snow',
+    noiseScale: 0.22,
+    normalThreshold: 0.30,
+    strength: 0.62,
+    snowRoughness: 0.9,
+  });
 
   const nsRunner = new THREE.Mesh(new THREE.PlaneGeometry(5.8, 90), runnerMatNS);
   nsRunner.rotation.x = -Math.PI * 0.5;
@@ -918,6 +1064,12 @@ export function buildMegaCity(
     soil.receiveShadow = true;
     soil.userData.sharedTreeGeo = true;
     tree.add(soil);
+    // Soft blue-grey ambient occlusion contact disc at the base of every tree (never black!)
+    const treeAO = new THREE.Mesh(treeAOGeo, treeAOMat);
+    treeAO.position.y = 0.032;
+    treeAO.scale.setScalar(Math.max(0.85, scale * 1.12));
+    treeAO.userData.sharedTreeGeo = true;
+    tree.add(treeAO);
     // Solid trunk collider (allows walking freely beneath the raised >=2.2m canopy!)
     const trunkR = Math.max(0.38, 0.42 * scale);
     addStatic(tree, x, y, z, rotY, { w: trunkR * 2, d: trunkR * 2, circleRadius: trunkR });
@@ -1335,6 +1487,14 @@ export function buildMegaCity(
     for (const pl of placements) {
       const inst = instantiateProp(pack, pl);
       if (!inst) continue;
+      // Add soft blue-grey contact AO shadow under each parked Ferrari showcase car
+      if (pl.id === 'ferrari') {
+        const carAO = new THREE.Mesh(new THREE.PlaneGeometry(3.0, 5.4), mats.contactShadow);
+        carAO.rotation.x = -Math.PI * 0.5;
+        carAO.position.y = 0.036;
+        carAO.renderOrder = 1;
+        inst.add(carAO);
+      }
       // Wrap repeated props inside near-3D / far-2D-photo THREE.LOD for smooth GPU scaling
       const imp = getOrBakeImpostor(pl.id, inst);
       if (imp) {
@@ -1401,6 +1561,8 @@ export function buildMegaCity(
       });
       for (const d of lawnRes.disposables) d.dispose();
       soilCollarGeo.dispose();
+      treeAOGeo.dispose();
+      snowPack.dispose();
       petals.dispose();
       foliageBank.dispose();
       for (const m of localMaterials) m.dispose();

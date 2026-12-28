@@ -1,5 +1,4 @@
 import * as THREE from 'three';
-import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { ProceduralAudio } from './audio';
 import {
   CAMERA_CONFIG,
@@ -131,20 +130,20 @@ const TIME_PALETTES: Record<TimeOfDay, TimeOfDayPalette> = {
     envIntensity: 0.85,
   },
   golden: {
-    skyTop: 0x2f5f99,
-    skyHorizon: 0xf2b87c,
-    sunColor: 0xffb969,
-    sunIntensity: 2.4,
-    sunOffset: [78, 26, 22],
-    hemiSky: 0x8ea9cc,
-    hemiGround: 0x8f6642,
-    hemiIntensity: 0.45,
-    rimColor: 0xffc68f,
-    rimIntensity: 0.36,
+    skyTop: 0x1c4da8,
+    skyHorizon: 0xf4a39a,
+    sunColor: 0xffaa68,
+    sunIntensity: 2.85,
+    sunOffset: [42, 16, -92], // Low warm sun glowing visibly past Meridian Tower ahead!
+    hemiSky: 0x8cb8ff, // Strong cool blue sky light from above onto snowy ground
+    hemiGround: 0x829cc4, // Soft blue-grey bounce (never black!)
+    hemiIntensity: 0.94,
+    rimColor: 0xf8b0cb,
+    rimIntensity: 0.45,
     lampGlow: 2.2,
-    headlightGlow: 2.3,
-    windowGlow: 0.55,
-    envIntensity: 0.65,
+    headlightGlow: 2.5,
+    windowGlow: 0.56,
+    envIntensity: 1.25,
   },
   dusk: {
     skyTop: 0x0e192f,
@@ -153,14 +152,14 @@ const TIME_PALETTES: Record<TimeOfDay, TimeOfDayPalette> = {
     sunIntensity: 0.44,
     sunOffset: [-68, 24, -32],
     hemiSky: 0x283a61,
-    hemiGround: 0x20222b,
-    hemiIntensity: 0.32,
+    hemiGround: 0x2a354d,
+    hemiIntensity: 0.36,
     rimColor: 0x5c80b8,
     rimIntensity: 0.46,
     lampGlow: 4.5,
     headlightGlow: 4.2,
     windowGlow: 1.45,
-    envIntensity: 0.32,
+    envIntensity: 0.38,
   },
 };
 
@@ -200,7 +199,7 @@ function detectSoftwareGl(): boolean {
   }
 }
 
-/** Creates a procedural Rayleigh/Mie daylight sky dome with soft drifting clouds. */
+/** Creates a procedural evening sky dome: low warm sun ahead, blue zenith, pink clouds. */
 function createSkyDome(): {
   mesh: THREE.Mesh;
   uniforms: {
@@ -208,14 +207,17 @@ function createSkyDome(): {
     uHorizonColor: { value: THREE.Color };
     uSunDir: { value: THREE.Vector3 };
     uTime: { value: number };
+    uEveningAmount: { value: number };
   };
 } {
-  const geo = new THREE.SphereGeometry(740, 28, 18);
+  const geo = new THREE.SphereGeometry(740, 32, 20);
+  const eveningPal = TIME_PALETTES.golden;
   const uniforms = {
-    uTopColor: { value: new THREE.Color(WORLD_CONFIG.skyZenithHex) },
-    uHorizonColor: { value: new THREE.Color(WORLD_CONFIG.skyHorizonHex) },
-    uSunDir: { value: new THREE.Vector3(0.48, 0.58, 0.65).normalize() },
+    uTopColor: { value: new THREE.Color(eveningPal.skyTop) },
+    uHorizonColor: { value: new THREE.Color(eveningPal.skyHorizon) },
+    uSunDir: { value: new THREE.Vector3(...eveningPal.sunOffset).normalize() },
     uTime: { value: 0 },
+    uEveningAmount: { value: 1.0 },
   };
   const mat = new THREE.ShaderMaterial({
     side: THREE.BackSide,
@@ -235,6 +237,7 @@ function createSkyDome(): {
       uniform vec3 uHorizonColor;
       uniform vec3 uSunDir;
       uniform float uTime;
+      uniform float uEveningAmount;
       varying vec3 vWorldPos;
 
       float hash(vec2 p) {
@@ -257,7 +260,7 @@ function createSkyDome(): {
         float a = 0.5;
         for (int i = 0; i < 4; i++) {
           v += a * noise(p);
-          p *= 2.02;
+          p *= 2.03;
           a *= 0.5;
         }
         return v;
@@ -266,20 +269,44 @@ function createSkyDome(): {
       void main() {
         vec3 dir = normalize(vWorldPos);
         float h = clamp(dir.y, 0.0, 1.0);
-        vec3 col = mix(uHorizonColor, uTopColor, pow(h, 0.55));
 
-        // Mie horizon haze & crisp solar glow
+        // Rich blue zenith descending into warm peach-pink evening horizon
+        vec3 midBand = mix(uHorizonColor, vec3(0.42, 0.54, 0.80), uEveningAmount * 0.45);
+        vec3 col = mix(uHorizonColor, midBand, smoothstep(0.0, 0.22, h));
+        col = mix(col, uTopColor, smoothstep(0.16, 0.82, h));
+
+        // Ground bounce reflection below horizon (soft blue-grey snowy floor for PMREM!)
+        if (dir.y < 0.0) {
+          vec3 groundBounce = mix(vec3(0.32, 0.38, 0.48), vec3(0.48, 0.56, 0.72), clamp(-dir.y * 2.0, 0.0, 1.0));
+          col = mix(uHorizonColor * 0.78, groundBounce, smoothstep(0.0, -0.35, dir.y));
+        }
+
+        // Low warm evening sun ahead & radiant Mie scattering halo
         float sunAmt = max(dot(dir, uSunDir), 0.0);
-        col += vec3(1.0, 0.94, 0.82) * pow(sunAmt, 14.0) * 0.22;
-        col += vec3(1.0, 0.98, 0.92) * smoothstep(0.996, 0.9992, sunAmt) * 0.85;
+        vec3 warmHalo = mix(vec3(1.0, 0.90, 0.76), vec3(1.0, 0.62, 0.34), uEveningAmount);
+        col += warmHalo * pow(sunAmt, 5.5) * (0.28 + 0.38 * uEveningAmount);
+        col += vec3(1.0, 0.82, 0.58) * pow(sunAmt, 24.0) * (0.45 + 0.55 * uEveningAmount);
+        col += vec3(1.0, 0.96, 0.88) * smoothstep(0.9965, 0.9993, sunAmt) * 1.45;
 
-        // Soft drifting cumulus wisps above horizon
-        if (dir.y > 0.04) {
-          vec2 uv = dir.xz / (dir.y + 0.18) * 1.4 + vec2(uTime * 0.012, uTime * 0.005);
+        // Lush drifting pink & rose-gold evening clouds above the horizon
+        if (dir.y > 0.015) {
+          vec2 uv = dir.xz / (dir.y + 0.20) * 1.25 + vec2(uTime * 0.008, uTime * 0.003);
           float n = fbm(uv);
-          float cloudMask = smoothstep(0.48, 0.78, n) * smoothstep(0.04, 0.26, dir.y);
-          vec3 cloudCol = mix(vec3(0.84, 0.89, 0.95), vec3(0.98, 0.97, 0.95), smoothstep(0.48, 0.82, n));
-          col = mix(col, cloudCol, cloudMask * 0.62);
+          float nDetail = fbm(uv * 2.1 + vec2(4.7, -2.3));
+          float cloudDensity = n * 0.72 + nDetail * 0.28;
+          float cloudMask = smoothstep(0.40, 0.72, cloudDensity) * smoothstep(0.015, 0.16, dir.y) * smoothstep(0.98, 0.55, dir.y);
+
+          // Sunlit rose-peach edges vs soft lavender-pink undersides
+          float rim = smoothstep(0.38, 0.78, cloudDensity) * (0.45 + 0.55 * pow(sunAmt, 2.0));
+          vec3 dayShadow = vec3(0.82, 0.87, 0.94);
+          vec3 dayLit = vec3(0.99, 0.97, 0.95);
+          vec3 eveShadow = vec3(0.68, 0.52, 0.72); // cool lilac-rose underside
+          vec3 eveLit = mix(vec3(0.98, 0.66, 0.74), vec3(1.0, 0.82, 0.66), pow(sunAmt, 1.8)); // pink -> peach gold
+
+          vec3 cloudShade = mix(dayShadow, eveShadow, uEveningAmount);
+          vec3 cloudBright = mix(dayLit, eveLit, uEveningAmount);
+          vec3 cloudCol = mix(cloudShade, cloudBright, clamp(rim, 0.0, 1.0));
+          col = mix(col, cloudCol, cloudMask * (0.68 + 0.16 * uEveningAmount));
         }
 
         gl_FragColor = vec4(col, 1.0);
@@ -320,6 +347,8 @@ export class MegaCityEngine {
   private playerCircle: CircleCollider = { x: 0, z: 0, r: PLAYER_CONFIG.radius };
   private audio = new ProceduralAudio();
   private envRT: THREE.WebGLRenderTarget;
+  private urbanHdriRT: THREE.WebGLRenderTarget | null = null;
+  private skyEnvRT: THREE.WebGLRenderTarget | null = null;
   private externalPack: ExternalAssetPack | null = null;
   private naturePack: NatureAssetPack | null = null;
   private disposeRealTextures: (() => void) | null = null;
@@ -329,6 +358,7 @@ export class MegaCityEngine {
     uHorizonColor: { value: THREE.Color };
     uSunDir: { value: THREE.Vector3 };
     uTime: { value: number };
+    uEveningAmount: { value: number };
   };
   private beaconRing: THREE.Mesh;
   private contractBeacon: THREE.Mesh;
@@ -346,7 +376,7 @@ export class MegaCityEngine {
   private isCrafting = false;
   private craftingProductId: ProductId = 'stool';
   private craftElapsed = 0;
-  private timeOfDay: TimeOfDay = 'morning';
+  private timeOfDay: TimeOfDay = 'golden';
   private lightingSettled = true;
   private shadowFrameCounter = 0;
   private lastShadowX = Number.NaN;
@@ -402,7 +432,7 @@ export class MegaCityEngine {
     });
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 0.96;
+    this.renderer.toneMappingExposure = 1.08;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.renderer.shadowMap.autoUpdate = false;
     this.renderer.shadowMap.needsUpdate = true;
@@ -412,21 +442,29 @@ export class MegaCityEngine {
     this.renderer.domElement.setAttribute('data-testid', 'megacity-canvas');
     container.appendChild(this.renderer.domElement);
 
-    // 2. Scene, Sky, Horizon-Matched Fog & Studio RoomEnvironment Reflections
+    // 2. Scene, Evening Sky Dome, Horizon-Matched Fog & Same-Sky PMREM Reflections
+    const initPal = TIME_PALETTES[this.timeOfDay];
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color(WORLD_CONFIG.skyHorizonHex);
-    this.fog = new THREE.FogExp2(WORLD_CONFIG.skyHorizonHex, 0.0034);
+    this.scene.background = new THREE.Color(initPal.skyHorizon);
+    this.fog = new THREE.FogExp2(initPal.skyHorizon, 0.0028);
     this.scene.fog = this.fog;
-
-    const pmrem = new THREE.PMREMGenerator(this.renderer);
-    this.envRT = pmrem.fromScene(new RoomEnvironment(), 0.04);
-    this.scene.environment = this.envRT.texture;
-    pmrem.dispose();
 
     const sky = createSkyDome();
     this.skyDome = sky.mesh;
     this.skyUniforms = sky.uniforms;
     this.scene.add(this.skyDome);
+
+    // Bake the EXACT evening sky dome (low warm sun ahead, blue above, pink clouds) into scene.environment
+    // so car paint, glass skyscrapers, water, and icy 0.20 snow patches all reflect the exact same sky!
+    const pmrem = new THREE.PMREMGenerator(this.renderer);
+    const skyEnvScene = new THREE.Scene();
+    const skyEnvClone = new THREE.Mesh(this.skyDome.geometry, this.skyDome.material);
+    skyEnvScene.add(skyEnvClone);
+    this.skyEnvRT = pmrem.fromScene(skyEnvScene, 0);
+    this.envRT = this.skyEnvRT;
+    this.scene.environment = this.skyEnvRT.texture;
+    this.scene.environmentIntensity = initPal.envIntensity;
+    pmrem.dispose();
 
     // 3. Camera
     const w = Math.max(1, container.clientWidth);
@@ -439,25 +477,25 @@ export class MegaCityEngine {
     );
     this.renderer.setSize(w, h, false);
 
-    // 4. Warm/Cool Daylight Lighting Rig (Key sun + Hemisphere + Cool Sky Rim Fill)
+    // 4. Evening Sky Lighting Rig (Low warm sun ahead + Blue light from above + Soft blue-grey bounce)
     this.hemiLight = new THREE.HemisphereLight(
-      WORLD_CONFIG.hemiSkyHex,
-      WORLD_CONFIG.hemiGroundHex,
-      0.62,
+      initPal.hemiSky,
+      initPal.hemiGround,
+      initPal.hemiIntensity,
     );
     this.hemiLight.position.set(0, 120, 0);
     this.scene.add(this.hemiLight);
 
-    this.sunLight = new THREE.DirectionalLight(WORLD_CONFIG.sunColorHex, 1.92);
-    this.sunLight.position.set(58, 88, 64);
+    this.sunLight = new THREE.DirectionalLight(initPal.sunColor, initPal.sunIntensity);
+    this.sunLight.position.set(initPal.sunOffset[0], initPal.sunOffset[1], initPal.sunOffset[2]);
     this.sunLight.shadow.bias = -0.00045;
     this.sunLight.shadow.normalBias = 0.028;
     this.sunLight.shadow.radius = 1.5;
     this.scene.add(this.sunLight);
     this.scene.add(this.sunLight.target);
 
-    this.rimLight = new THREE.DirectionalLight(0xb7d4f0, 0.48);
-    this.rimLight.position.set(-62, 46, -54);
+    this.rimLight = new THREE.DirectionalLight(initPal.rimColor, initPal.rimIntensity);
+    this.rimLight.position.set(-48, 38, 62);
     this.scene.add(this.rimLight);
 
     // 5. Procedural PBR textures & shared materials
@@ -516,7 +554,15 @@ export class MegaCityEngine {
     this.playerRig = buildHumanoidCharacter(this.mats, PLAYER_APPEARANCE);
     this.playerRoot.add(this.playerRig.root);
     this.scene.add(this.playerRoot);
-    this.controller.reset(CITY_SPAWN.x, CITY_SPAWN.z, CITY_SPAWN.yaw);
+    const urlParams = typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : null;
+    if (urlParams?.get('view') === 'road') {
+      // Clear close-up vista framing parked blue sedan (40,2), plowed snowbanks (50), and glossy tyre tracks (52.9) looking toward low evening sun
+      this.controller.reset(46.8, 12.5, 0.14);
+      this.controller.camYaw = 0.08;
+      this.controller.camPitch = 0.28;
+    } else {
+      this.controller.reset(CITY_SPAWN.x, CITY_SPAWN.z, CITY_SPAWN.yaw);
+    }
     this.playerRoot.position.set(this.controller.x, this.controller.y, this.controller.z);
     this.playerRoot.rotation.y = this.controller.yaw;
 
@@ -564,17 +610,17 @@ export class MegaCityEngine {
         // Keep upgraded procedural rigs if anime assets fail to load
       });
 
-    // Load real CC0 Poly Haven urban daylight HDRI, 1K PBR textures, glTF street/workshop props & Ferrari GLB
+    // Load real CC0 Poly Haven HDRI for morning daylight mode ONLY — never overwrite the evening sky PMREM!
     void loadUrbanHdri(this.renderer).then((hdriRT) => {
       if (!hdriRT) return;
       if (this.disposed) {
         hdriRT.dispose();
         return;
       }
-      const prev = this.envRT;
-      this.envRT = hdriRT;
-      this.scene.environment = hdriRT.texture;
-      prev.dispose();
+      this.urbanHdriRT = hdriRT;
+      if (this.timeOfDay === 'morning') {
+        this.scene.environment = hdriRT.texture;
+      }
     });
 
     void applyRealPbrTextures(this.mats, maxAniso).then((disposeFn) => {
@@ -631,7 +677,8 @@ export class MegaCityEngine {
     this.resizeObserver.observe(container);
     this.bindEvents();
 
-    // 13. Set initial state (Title Live-World Tour or ?autostart=1)
+    // 13. Set initial state (Title Live-World Tour or ?autostart=1) & snap evening lighting/glows
+    this.applyTimeOfDayLighting(0.016, true);
     this.setPhase(opts.autostart ? 'playing' : 'title', false);
     this.controller.updateCamera(0.016, this.camera, true);
     if (this.phase === 'title') {
@@ -869,6 +916,14 @@ export class MegaCityEngine {
     _targetVec.set(p.sunOffset[0], p.sunOffset[1], p.sunOffset[2]).normalize();
     this.skyUniforms.uSunDir.value.lerp(_targetVec, k).normalize();
 
+    const targetEvening = this.timeOfDay === 'golden' ? 1.0 : this.timeOfDay === 'dusk' ? 0.5 : 0.0;
+    this.skyUniforms.uEveningAmount.value = dampValue(
+      this.skyUniforms.uEveningAmount.value,
+      targetEvening,
+      lambda,
+      dt,
+    );
+
     _targetColor.setHex(p.sunColor);
     this.sunLight.color.lerp(_targetColor, k);
     this.sunLight.intensity = dampValue(this.sunLight.intensity, p.sunIntensity, lambda, dt);
@@ -904,6 +959,7 @@ export class MegaCityEngine {
       (this.scene.background as THREE.Color).setHex(p.skyHorizon);
       this.fog.color.setHex(p.skyHorizon);
       this.skyUniforms.uSunDir.value.set(p.sunOffset[0], p.sunOffset[1], p.sunOffset[2]).normalize();
+      this.skyUniforms.uEveningAmount.value = targetEvening;
       this.sunLight.color.setHex(p.sunColor);
       this.sunLight.intensity = p.sunIntensity;
       this.hemiLight.color.setHex(p.hemiSky);
@@ -974,9 +1030,15 @@ export class MegaCityEngine {
     }
     const labels: Record<TimeOfDay, string> = {
       morning: 'Morning Daylight',
-      golden: 'Golden Hour',
+      golden: 'Evening Sky',
       dusk: 'City Dusk',
     };
+    // Swap environment map cleanly so evening mode ALWAYS reflects the exact pink/blue evening sky!
+    if (this.timeOfDay === 'morning' && this.urbanHdriRT) {
+      this.scene.environment = this.urbanHdriRT.texture;
+    } else if (this.skyEnvRT) {
+      this.scene.environment = this.skyEnvRT.texture;
+    }
     this.showToast(`Lighting: ${labels[this.timeOfDay]}`, 1.8);
     this.emitHud();
     return this.timeOfDay;
@@ -1181,10 +1243,11 @@ export class MegaCityEngine {
   }
 
   private updateTitleCamera(t: number): void {
-    // Postcard elevated sweep showing Master Craftsman, Fountain Plaza, Cafe Verde, Traffic & Skyline
-    const sweep = Math.sin(t * 0.16) * 8;
-    this.camera.position.set(16 + sweep, 11.4 + Math.sin(t * 0.11) * 1.1, 35 + Math.cos(t * 0.14) * 3);
-    this.camera.lookAt(-4, 4.6, -14);
+    // Elevated postcard vista clear of foreground oak canopy: shows pink/blue evening sky,
+    // low warm sun ahead, snowy plaza, parked car, fountain, and glass tower reflections!
+    const sweep = Math.sin(t * 0.14) * 5;
+    this.camera.position.set(-13 + sweep, 14.2 + Math.sin(t * 0.11) * 0.8, 39 + Math.cos(t * 0.12) * 2.5);
+    this.camera.lookAt(10, 4.8, -22);
   }
 
   private syncTrafficObstacles(includePlayer: boolean): void {
@@ -1671,7 +1734,8 @@ export class MegaCityEngine {
     this.disposeRealTextures?.();
     this.mats.dispose();
     this.textures.dispose();
-    this.envRT.dispose();
+    this.skyEnvRT?.dispose();
+    this.urbanHdriRT?.dispose();
     this.skyDome.geometry.dispose();
     (this.skyDome.material as THREE.Material).dispose();
     this.beaconRing.geometry.dispose();

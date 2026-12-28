@@ -3,6 +3,7 @@ import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { RGBELoader } from 'three/addons/loaders/RGBELoader.js';
 import { type CityMaterials } from '../materials';
+import { applySnowPatchShader } from './snow';
 
 const BASE = import.meta.env.BASE_URL;
 
@@ -68,15 +69,26 @@ function normalizeTemplate(
         if (id === 'ferrari') {
           if (mat.name === 'body') {
             mat.color.setHex(0xb82222);
-            mat.metalness = 0.85;
-            mat.roughness = 0.18;
-            mat.envMapIntensity = 1.45;
+            mat.metalness = 0.84;
+            mat.roughness = 0.16;
+            mat.envMapIntensity = 1.7;
+            applySnowPatchShader(mat, {
+              cacheKey: 'ferrari_body',
+              noiseScale: 0.78,
+              normalThreshold: 0.42,
+              strength: 0.88,
+              snowRoughness: 0.9,
+            });
           } else if (mat.name === 'glass') {
             mat.transparent = true;
-            mat.opacity = 0.42;
-            mat.roughness = 0.08;
-            mat.metalness = 0.25;
-            mat.envMapIntensity = 1.5;
+            mat.opacity = 0.48;
+            mat.roughness = 0.06;
+            mat.metalness = 0.28;
+            mat.envMapIntensity = 1.75;
+          } else if (/tire|tyre|rubber|wheel_rubber/i.test(mat.name)) {
+            mat.roughness = 0.95;
+            mat.metalness = 0.0;
+            mat.envMapIntensity = 0.12;
           }
         }
       }
@@ -116,6 +128,15 @@ export function instantiateProp(
       if (mat instanceof THREE.MeshStandardMaterial && mat.name === 'body') {
         const cloned = mat.clone();
         cloned.color.setHex(placement.paintHex!);
+        if (placement.id === 'ferrari') {
+          applySnowPatchShader(cloned, {
+            cacheKey: 'ferrari_body',
+            noiseScale: 0.78,
+            normalThreshold: 0.42,
+            strength: 0.88,
+            snowRoughness: 0.9,
+          });
+        }
         obj.material = cloned;
       }
     });

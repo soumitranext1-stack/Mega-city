@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { type CityMaterials } from '../materials';
+import { applySnowPatchShader } from './snow';
 import { createRoadSignTexture, createSignTexture } from '../textures';
 import { createDistanceLod } from './assetPipeline';
 
@@ -1067,9 +1068,16 @@ function getVehiclePaintMaterial(paintHex: number): THREE.MeshStandardMaterial {
   if (!mat) {
     mat = new THREE.MeshStandardMaterial({
       color: paintHex,
-      roughness: 0.24,
-      metalness: 0.58,
-      envMapIntensity: 1.2,
+      roughness: 0.2,
+      metalness: 0.65,
+      envMapIntensity: 1.65,
+    });
+    applySnowPatchShader(mat, {
+      cacheKey: `car_paint_${paintHex.toString(16)}`,
+      noiseScale: 0.78,
+      normalThreshold: 0.42,
+      strength: 0.9,
+      snowRoughness: 0.9,
     });
     vehiclePaintCache.set(paintHex, mat);
   }
@@ -1092,10 +1100,11 @@ export function buildVehicle(
   const lowerH = type === 'van' ? 0.92 : type === 'suv' ? 0.78 : 0.62;
   const wheelR = type === 'van' ? 0.38 : 0.36;
 
-  // Ground contact shadow disc
-  const shadow = new THREE.Mesh(new THREE.PlaneGeometry(width + 0.9, length + 0.8), mats.contactShadow);
+  // Soft blue-grey ground contact AO disc under chassis
+  const shadow = new THREE.Mesh(new THREE.PlaneGeometry(width + 1.45, length + 1.35), mats.contactShadow);
   shadow.rotation.x = -Math.PI * 0.5;
-  shadow.position.y = 0.02;
+  shadow.position.y = 0.045;
+  shadow.renderOrder = 2;
   g.add(shadow);
 
   // Lower body chassis

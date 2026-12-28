@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { applySnowPatchShader } from './snow';
 
 export type TreeSpecies = 'sakura' | 'oak' | 'golden';
 
@@ -729,6 +730,13 @@ export function createFoliageAssetBank(maxAnisotropy: number): FoliageAssetBank 
       metalness: 0.0,
       envMapIntensity: 0.35,
     });
+    applySnowPatchShader(bm, {
+      cacheKey: `tree_bark_${sp}`,
+      noiseScale: 0.65,
+      normalThreshold: 0.36,
+      strength: 0.86,
+      snowRoughness: 0.9,
+    });
     barkMat[sp] = bm;
     disposables.push(bm);
 
@@ -742,9 +750,17 @@ export function createFoliageAssetBank(maxAnisotropy: number): FoliageAssetBank 
       alphaTest: 0.26,
       side: THREE.DoubleSide,
       vertexColors: true,
-      roughness: sp === 'sakura' ? 0.82 : 0.84,
+      roughness: sp === 'sakura' ? 0.84 : 0.86,
       metalness: 0.0,
-      envMapIntensity: sp === 'sakura' ? 0.38 : 0.28,
+      envMapIntensity: sp === 'sakura' ? 0.36 : 0.28,
+    });
+    applySnowPatchShader(lm, {
+      cacheKey: `tree_leaf_${sp}`,
+      noiseScale: 0.48,
+      normalThreshold: 0.22,
+      strength: 0.92,
+      isFoliage: true,
+      snowRoughness: 0.9,
     });
     leafMat[sp] = lm;
     disposables.push(lm);
