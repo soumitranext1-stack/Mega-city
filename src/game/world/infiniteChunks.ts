@@ -73,9 +73,22 @@ export function createInfiniteChunkStreamer(opts: {
     roughness: 0.78,
     side: THREE.DoubleSide,
   });
+  const base = import.meta.env.BASE_URL;
+  const rockLoader = new THREE.TextureLoader();
+  const rockDiff = rockLoader.load(`${base}assets/textures/mossy_rock/diff.jpg`);
+  rockDiff.colorSpace = THREE.SRGBColorSpace;
+  rockDiff.wrapS = rockDiff.wrapT = THREE.RepeatWrapping;
+  const rockNor = rockLoader.load(`${base}assets/textures/mossy_rock/nor.jpg`);
+  rockNor.wrapS = rockNor.wrapT = THREE.RepeatWrapping;
+  const rockRough = rockLoader.load(`${base}assets/textures/mossy_rock/rough.jpg`);
+  rockRough.wrapS = rockRough.wrapT = THREE.RepeatWrapping;
   const stoneMat = new THREE.MeshStandardMaterial({
-    color: 0x5c626c,
+    map: rockDiff,
+    normalMap: rockNor,
+    normalScale: new THREE.Vector2(1.15, 1.15),
+    roughnessMap: rockRough,
     roughness: 0.9,
+    color: 0xd0d4d8,
   });
 
   const sssHandles: FoliageSSSHandle[] = [
@@ -157,8 +170,8 @@ export function createInfiniteChunkStreamer(opts: {
       group.add(tInst, fInst);
     }
 
-    // Deterministic instanced grass tufts per chunk
-    const grassTarget = isSoftwareGl ? 60 : 220;
+    // Deterministic instanced grass tufts per chunk (dense continuous meadow!)
+    const grassTarget = isSoftwareGl ? 90 : 420;
     const gInst = new THREE.InstancedMesh(grassGeo, grassMat, grassTarget);
     let gPlaced = 0;
     for (let i = 0; i < grassTarget * 2 && gPlaced < grassTarget; i++) {
@@ -166,11 +179,11 @@ export function createInfiniteChunkStreamer(opts: {
       const wz = startZ + rng() * size;
       const { height } = sampleAlpineHeight(wx, wz);
       if (height < 0.2 || height > 22) continue;
-      if (sampleAlpineNormal(wx, wz).y < 0.74) continue;
+      if (sampleAlpineNormal(wx, wz).y < 0.72) continue;
       dummy.position.set(wx, height - 0.02, wz);
       dummy.rotation.set(0, rng() * Math.PI * 2, 0);
-      const gs = 0.58 + rng() * 0.48;
-      dummy.scale.set(gs, gs * (0.72 + rng() * 0.42), gs);
+      const gs = 0.64 + rng() * 0.54;
+      dummy.scale.set(gs, gs * (0.74 + rng() * 0.42), gs);
       dummy.updateMatrix();
       gInst.setMatrixAt(gPlaced, dummy.matrix);
       const t = rng();
@@ -274,6 +287,9 @@ export function createInfiniteChunkStreamer(opts: {
     trunkMat.dispose();
     foliageMat.dispose();
     grassMat.dispose();
+    rockDiff.dispose();
+    rockNor.dispose();
+    rockRough.dispose();
     stoneMat.dispose();
   };
 

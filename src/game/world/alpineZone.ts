@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import {
   buildAlpineFlowerGeometry,
   buildAlpineStoneGeometry,
@@ -16,6 +17,8 @@ import {
 } from './alpineMath';
 import { buildCabinInterior, type CabinInteriorHandle } from './cabinInterior';
 
+const BASE = import.meta.env.BASE_URL;
+
 export interface AlpineZoneHandle {
   group: THREE.Group;
   groundMat: THREE.MeshStandardMaterial;
@@ -30,6 +33,9 @@ export interface AlpineZoneHandle {
     sunDir: THREE.Vector3,
     sunColor: THREE.Color,
     fogDensityScale: number,
+    playerX?: number,
+    playerZ?: number,
+    playerWaterWake?: number,
   ) => void;
   renderReflection: (
     renderer: THREE.WebGLRenderer,
@@ -660,8 +666,8 @@ export function createAlpineZone(opts: {
   const groundHandle = createAlpineGroundMaterial();
   track(groundHandle.material);
 
-  // 1. Dense displaced hero ground mesh (512×512 on GPU, radially warped denser near camera!)
-  const segs = isSoftwareGl ? 128 : 512;
+  // 1. Dense displaced hero ground mesh (256×256 radially warped denser near camera — sharp peaks & fast boot!)
+  const segs = isSoftwareGl ? 96 : 256;
   const heroW = 540;
   const heroD = 540;
   const centerX = 0;
@@ -689,8 +695,30 @@ export function createAlpineZone(opts: {
   groundMesh.castShadow = !isSoftwareGl;
   group.add(groundMesh);
 
-  // 2. Dedicated vertical cliff wall mesh behind the waterfall (separate from heightmap!)
-  const cliffMesh = buildVerticalCliffMesh(groundHandle.material);
+  // 2. Dedicated vertical cliff wall mesh behind the waterfall textured with real CC0 Poly Haven granite PBR maps!
+  const rockTexLoader = new THREE.TextureLoader();
+  const cliffDiff = track(rockTexLoader.load(`${BASE}assets/textures/rock_boulder_dry/diff.jpg`));
+  cliffDiff.colorSpace = THREE.SRGBColorSpace;
+  cliffDiff.wrapS = cliffDiff.wrapT = THREE.RepeatWrapping;
+  cliffDiff.repeat.set(5, 2.5);
+  const cliffNor = track(rockTexLoader.load(`${BASE}assets/textures/rock_boulder_dry/nor.jpg`));
+  cliffNor.wrapS = cliffNor.wrapT = THREE.RepeatWrapping;
+  cliffNor.repeat.set(5, 2.5);
+  const cliffRough = track(rockTexLoader.load(`${BASE}assets/textures/rock_boulder_dry/rough.jpg`));
+  cliffRough.wrapS = cliffRough.wrapT = THREE.RepeatWrapping;
+  cliffRough.repeat.set(5, 2.5);
+  const cliffMat = track(
+    new THREE.MeshStandardMaterial({
+      map: cliffDiff,
+      normalMap: cliffNor,
+      normalScale: new THREE.Vector2(1.4, 1.4),
+      roughnessMap: cliffRough,
+      roughness: 0.86,
+      metalness: 0.03,
+      color: 0xd8d6d2,
+    }),
+  );
+  const cliffMesh = buildVerticalCliffMesh(cliffMat);
   track(cliffMesh.geometry);
   group.add(cliffMesh);
 
@@ -763,6 +791,8 @@ export function createAlpineZone(opts: {
         uSunColor: { value: new THREE.Color(0xffb46e) },
         uWaterfallPos: { value: new THREE.Vector2(-18, ALPINE_CONFIG.waterfallZ + 7.2) },
         uLakeCenter: { value: new THREE.Vector2(ALPINE_CONFIG.lakeCenterX, ALPINE_CONFIG.lakeCenterZ) },
+        uPlayerPos: { value: new THREE.Vector2(0, -332) },
+        uPlayerWake: { value: 0.0 },
       },
       vertexShader: /* glsl */ `
         uniform mat4 uTextureMatrix;
@@ -782,11 +812,13 @@ export function createAlpineZone(opts: {
         uniform vec3 uSunColor;
         uniform vec2 uWaterfallPos;
         uniform vec2 uLakeCenter;
+        uniform vec2 uPlayerPos;
+        uniform float uPlayerWake;
         varying vec4 vReflUv;
         varying vec3 vWorldPos;
         ${GROUND_NOISE_GLSL}
 
-        // 3 scrolling noise layers producing unmistakable ripples & stronger turbulence near waterfall
+        // 3 scrolling noise layers producing unmistakable ripples & stronger turbulence near waterfall + player wake
         vec3 computeWaveNormal(vec2 p, float t, float wfBoost) {
           vec2 p1 = p * 0.28 + vec2(t * 0.22, -t * 0.15);
           vec2 p2 = p * 0.68 + vec2(-t * 0.34, t * 0.28);
@@ -798,15 +830,20 @@ export function createAlpineZone(opts: {
 
           // Concentric expanding ripple rings radiating from the waterfall impact zone
           float wfDist = length(p - uWaterfallPos);
-          float ring = sin(wfDist * 1.9 - t * 5.2) * wfBoost;
           float dRing = cos(wfDist * 1.9 - t * 5.2) * wfBoost * 1.4;
           vec2 rDir = normalize(p - uWaterfallPos + vec2(0.001));
 
+          // Live concentric wake rings bending water reflection around walking player!
+          float plDist = length(p - uPlayerPos);
+          float plFalloff = exp(-plDist * 0.24) * uPlayerWake;
+          float plRing = cos(plDist * 4.8 - t * 9.5) * plFalloff * 2.1;
+          vec2 plDir = normalize(p - uPlayerPos + vec2(0.001));
+
           float amp = 0.55 + wfBoost * 1.45;
           vec3 n = vec3(
-            (h0 - hx) * amp * 1.85 - rDir.x * dRing * 0.42,
+            (h0 - hx) * amp * 1.85 - rDir.x * dRing * 0.42 - plDir.x * plRing * 0.55,
             1.0,
-            (h0 - hz) * amp * 1.85 - rDir.y * dRing * 0.42
+            (h0 - hz) * amp * 1.85 - rDir.y * dRing * 0.42 - plDir.y * plRing * 0.55
           );
           return normalize(n);
         }
@@ -1021,7 +1058,9 @@ export function createAlpineZone(opts: {
     applyFoliageSSS(grassMat, { cacheKey: 'grass', strength: 0.42, windAmp: 0.14, tintHex: 0xb8d948 }),
   );
 
-  const perVariant = isSoftwareGl ? 650 : 2650; // 4 × 2650 = 10,600 grass tufts on GPU!
+  const fgPerVariant = isSoftwareGl ? 950 : 2800; // Lush carpet right across camera meadow & cabin yard!
+  const bgPerVariant = isSoftwareGl ? 320 : 1800; // Full 360° lake shore & hillside grass ring
+  const perVariant = fgPerVariant + bgPerVariant; // 18,400 lush tufts on GPU, snappy boot!
   const grassRng = createSeededRng(5521);
   for (let v = 0; v < 4; v++) {
     const inst = new THREE.InstancedMesh(grassVariants[v], grassMat, perVariant);
@@ -1029,23 +1068,23 @@ export function createAlpineZone(opts: {
     inst.castShadow = false;
     let placed = 0;
     let tries = 0;
-    while (placed < perVariant && tries < perVariant * 5) {
+    // Pass 1: Dense continuous foreground & lakeside meadow carpet (clustered organic clumps!)
+    while (placed < fgPerVariant && tries < fgPerVariant * 5) {
       tries++;
-      const angle = grassRng() * Math.PI * 2;
-      const dist = 0.86 + Math.pow(grassRng(), 0.75) * 1.45;
-      const x = ALPINE_CONFIG.lakeCenterX + Math.cos(angle) * ALPINE_CONFIG.lakeRadiusX * dist;
-      const z = ALPINE_CONFIG.lakeCenterZ + Math.sin(angle) * ALPINE_CONFIG.lakeRadiusZ * dist;
-      const { height } = sampleAlpineHeight(x, z);
-      if (height < ALPINE_CONFIG.waterLevel + 0.35 || height > 20) continue;
+      const x = -50 + grassRng() * 96;
+      const z = -318 + grassRng() * 64;
+      // Organic meadow patch density modulation via simple trig breakup
+      const clump = Math.sin(x * 0.22 + z * 0.17) * Math.cos(x * 0.14 - z * 0.26);
+      if (clump < -0.58 && grassRng() > 0.35) continue;
+      if (Math.hypot(x - 26, z - (-308)) < 6.4) continue;
+      const { height, inLake } = sampleAlpineHeight(x, z);
+      if (inLake || height < ALPINE_CONFIG.waterLevel + 0.28 || height > 14) continue;
       if (sampleAlpineNormal(x, z).y < 0.72) continue;
 
-      // Keep grass clear inside cabin foundation footprint
-      if (Math.hypot(x - 26, z - (-308)) < 6.4) continue;
       dummy.position.set(x, height - 0.02, z);
       dummy.rotation.set(0, grassRng() * Math.PI * 2, 0);
-      // Natural ankle-height alpine meadow grass (no giant waist-high spikes!)
-      const gs = 0.55 + grassRng() * 0.52;
-      dummy.scale.set(gs, gs * (0.7 + grassRng() * 0.45), gs);
+      const gs = 0.78 + grassRng() * 0.56;
+      dummy.scale.set(gs, gs * (0.76 + grassRng() * 0.44), gs);
       dummy.updateMatrix();
       inst.setMatrixAt(placed, dummy.matrix);
 
@@ -1053,8 +1092,39 @@ export function createAlpineZone(opts: {
       inst.setColorAt(
         placed,
         new THREE.Color().setRGB(
-          0.22 + gTone * 0.24,
-          0.38 + gTone * 0.26,
+          0.20 + gTone * 0.22,
+          0.42 + gTone * 0.26,
+          0.10 + gTone * 0.09,
+        ),
+      );
+      placed++;
+    }
+    // Pass 2: Full 360° lake shoreline & hillside grass ring
+    let bgTries = 0;
+    while (placed < perVariant && bgTries < bgPerVariant * 5) {
+      bgTries++;
+      const angle = grassRng() * Math.PI * 2;
+      const dist = 0.88 + Math.pow(grassRng(), 0.76) * 1.48;
+      const x = ALPINE_CONFIG.lakeCenterX + Math.cos(angle) * ALPINE_CONFIG.lakeRadiusX * dist;
+      const z = ALPINE_CONFIG.lakeCenterZ + Math.sin(angle) * ALPINE_CONFIG.lakeRadiusZ * dist;
+      if (Math.hypot(x - 26, z - (-308)) < 6.4) continue;
+      const { height } = sampleAlpineHeight(x, z);
+      if (height < ALPINE_CONFIG.waterLevel + 0.35 || height > 21) continue;
+      if (sampleAlpineNormal(x, z).y < 0.70) continue;
+
+      dummy.position.set(x, height - 0.02, z);
+      dummy.rotation.set(0, grassRng() * Math.PI * 2, 0);
+      const gs = 0.72 + grassRng() * 0.58;
+      dummy.scale.set(gs, gs * (0.74 + grassRng() * 0.44), gs);
+      dummy.updateMatrix();
+      inst.setMatrixAt(placed, dummy.matrix);
+
+      const gTone = grassRng();
+      inst.setColorAt(
+        placed,
+        new THREE.Color().setRGB(
+          0.22 + gTone * 0.22,
+          0.40 + gTone * 0.26,
           0.11 + gTone * 0.09,
         ),
       );
@@ -1078,7 +1148,7 @@ export function createAlpineZone(opts: {
   sssHandles.push(
     applyFoliageSSS(flowerMat, { cacheKey: 'flower', strength: 0.82, windAmp: 0.11, tintHex: 0xffdf7e }),
   );
-  const flowerCount = isSoftwareGl ? 320 : 1200;
+  const flowerCount = isSoftwareGl ? 450 : 2000;
   const flowerInst = new THREE.InstancedMesh(flowerGeo, flowerMat, flowerCount);
   const flowerColors = [0xffcf54, 0xf28db2, 0xf5f5ff, 0x8ea8ff, 0xff934f];
   const fRng = createSeededRng(7331);
@@ -1106,12 +1176,28 @@ export function createAlpineZone(opts: {
   if (flowerInst.instanceColor) flowerInst.instanceColor.needsUpdate = true;
   group.add(flowerInst);
 
-  // 10. Instanced shoreline & slope boulders
+  // 10. Instanced shoreline & slope boulders textured with real CC0 Poly Haven 1K mossy_rock PBR maps!
+  const mossStoneDiff = track(rockTexLoader.load(`${BASE}assets/textures/mossy_rock/diff.jpg`));
+  mossStoneDiff.colorSpace = THREE.SRGBColorSpace;
+  mossStoneDiff.wrapS = mossStoneDiff.wrapT = THREE.RepeatWrapping;
+  const mossStoneNor = track(rockTexLoader.load(`${BASE}assets/textures/mossy_rock/nor.jpg`));
+  mossStoneNor.wrapS = mossStoneNor.wrapT = THREE.RepeatWrapping;
+  const mossStoneRough = track(rockTexLoader.load(`${BASE}assets/textures/mossy_rock/rough.jpg`));
+  mossStoneRough.wrapS = mossStoneRough.wrapT = THREE.RepeatWrapping;
+
   const stoneGeo = track(buildAlpineStoneGeometry());
   const stoneMat = track(
-    new THREE.MeshStandardMaterial({ color: 0x5d626a, roughness: 0.9, metalness: 0.04 }),
+    new THREE.MeshStandardMaterial({
+      map: mossStoneDiff,
+      normalMap: mossStoneNor,
+      normalScale: new THREE.Vector2(1.25, 1.25),
+      roughnessMap: mossStoneRough,
+      roughness: 0.9,
+      metalness: 0.04,
+      color: 0xffffff,
+    }),
   );
-  const stoneCount = isSoftwareGl ? 180 : 480;
+  const stoneCount = isSoftwareGl ? 180 : 540;
   const stoneInst = new THREE.InstancedMesh(stoneGeo, stoneMat, stoneCount);
   stoneInst.castShadow = !isSoftwareGl;
   stoneInst.receiveShadow = true;
@@ -1124,6 +1210,7 @@ export function createAlpineZone(opts: {
     const dist = 0.78 + sRng() * 1.15;
     const x = ALPINE_CONFIG.lakeCenterX + Math.cos(angle) * ALPINE_CONFIG.lakeRadiusX * dist;
     const z = ALPINE_CONFIG.lakeCenterZ + Math.sin(angle) * ALPINE_CONFIG.lakeRadiusZ * dist;
+    if (Math.hypot(x - 26, z - (-308)) < 7.2) continue;
     const { height } = sampleAlpineHeight(x, z);
     if (height < ALPINE_CONFIG.waterLevel - 0.7 || height > 24) continue;
     dummy.position.set(x, height - 0.16, z);
@@ -1133,14 +1220,85 @@ export function createAlpineZone(opts: {
     dummy.updateMatrix();
     stoneInst.setMatrixAt(sPlaced, dummy.matrix);
     const wet = height < ALPINE_CONFIG.waterLevel + 0.9;
-    const lum = wet ? 0.28 + sRng() * 0.12 : 0.65 + sRng() * 0.32;
-    stoneInst.setColorAt(sPlaced, new THREE.Color(lum, lum * 1.02, lum * 1.06));
+    const lum = wet ? 0.42 + sRng() * 0.16 : 0.78 + sRng() * 0.28;
+    stoneInst.setColorAt(sPlaced, new THREE.Color(lum, lum * 1.02, lum * 1.04));
     sPlaced++;
   }
   stoneInst.count = sPlaced;
   stoneInst.instanceMatrix.needsUpdate = true;
   if (stoneInst.instanceColor) stoneInst.instanceColor.needsUpdate = true;
   group.add(stoneInst);
+
+  // 10b. Real downloaded CC0 Poly Haven photoscanned outdoor alpine props!
+  const outdoorGltf = new GLTFLoader();
+  let disposedFlag = false;
+  const placeAlpineGltf = (
+    url: string,
+    items: Array<{ x: number; z: number; h: number; ry: number; yOffset?: number }>,
+  ) => {
+    outdoorGltf.load(
+      url,
+      (gltf) => {
+        if (disposedFlag) return;
+        const base = gltf.scene;
+        base.updateMatrixWorld(true);
+        const bb = new THREE.Box3().setFromObject(base);
+        const sz = new THREE.Vector3();
+        bb.getSize(sz);
+        const baseH = Math.max(sz.y, 0.01);
+        for (const it of items) {
+          const clone = base.clone(true);
+          const sc = it.h / baseH;
+          clone.scale.setScalar(sc);
+          clone.rotation.y = it.ry;
+          clone.updateMatrixWorld(true);
+          const cb = new THREE.Box3().setFromObject(clone);
+          const groundY = sampleAlpineHeight(it.x, it.z).height;
+          clone.position.set(it.x, groundY + (it.yOffset ?? 0) - cb.min.y, it.z);
+          clone.traverse((child) => {
+            if (child instanceof THREE.Mesh) {
+              child.castShadow = !isSoftwareGl;
+              child.receiveShadow = true;
+            }
+          });
+          group.add(clone);
+        }
+      },
+      undefined,
+      () => {},
+    );
+  };
+  // Lazy-load outdoor CC0 Poly Haven GLTF props only when player approaches Alpine Valley (keeps City Title fast & light!)
+  let outdoorStarted = false;
+  const ensureAlpinePropsLoaded = () => {
+    if (outdoorStarted || disposedFlag) return;
+    outdoorStarted = true;
+    placeAlpineGltf(`${BASE}assets/alpine/boulder_01/boulder_01_1k.gltf`, [
+      { x: -16, z: -286, h: 1.85, ry: 0.4, yOffset: -0.25 },
+      { x: 18, z: -294, h: 1.6, ry: 1.9, yOffset: -0.22 },
+      { x: -28, z: -300, h: 2.35, ry: 2.8, yOffset: -0.35 },
+      { x: 34, z: -324, h: 2.1, ry: 0.9, yOffset: -0.28 },
+    ]);
+    placeAlpineGltf(`${BASE}assets/alpine/rock_moss_set_01/rock_moss_set_01_1k.gltf`, [
+      { x: -12, z: -284, h: 0.9, ry: 0.6, yOffset: -0.1 },
+      { x: -20, z: -362, h: 2.2, ry: 1.2, yOffset: -0.3 },
+      { x: -6, z: -364, h: 2.0, ry: 2.6, yOffset: -0.28 },
+      { x: 14, z: -299, h: 0.85, ry: 0.2, yOffset: -0.1 },
+    ]);
+    placeAlpineGltf(`${BASE}assets/alpine/tree_stump_02/tree_stump_02_1k.gltf`, [
+      { x: 32, z: -299, h: 0.95, ry: 0.8, yOffset: -0.06 },
+      { x: -24, z: -282, h: 0.88, ry: 2.2, yOffset: -0.06 },
+      { x: 10, z: -280, h: 0.78, ry: 1.4, yOffset: -0.06 },
+    ]);
+    placeAlpineGltf(`${BASE}assets/alpine/wooden_crate_01/wooden_crate_01_1k.gltf`, [
+      { x: 20.5, z: -302.5, h: 0.68, ry: 0.65, yOffset: -0.02 },
+      { x: 21.1, z: -301.8, h: 0.56, ry: -0.3, yOffset: -0.02 },
+    ]);
+    placeAlpineGltf(`${BASE}assets/alpine/wooden_bucket_01/wooden_bucket_01_1k.gltf`, [
+      { x: 21.8, z: -303.2, h: 0.52, ry: 0.4, yOffset: -0.02 },
+      { x: 20.2, z: -309.6, h: 0.46, ry: 1.8, yOffset: -0.02 },
+    ]);
+  };
 
   // 11. Golden-hour volumetric lake mist (thin patchy FBM fog banks lying right over water!)
   const mistPlaneGeo = track(new THREE.PlaneGeometry(148, 108, 1, 1));
@@ -1210,11 +1368,20 @@ export function createAlpineZone(opts: {
     sunDir: THREE.Vector3,
     sunColor: THREE.Color,
     fogDensityScale: number,
+    playerX = 0,
+    playerZ = -332,
+    playerWaterWake = 0,
   ): void => {
+    if (Math.hypot(playerX - ALPINE_CONFIG.lakeCenterX, playerZ - ALPINE_CONFIG.lakeCenterZ) < 220) {
+      ensureAlpinePropsLoaded();
+      cabin.interior.ensureLoaded();
+    }
     groundHandle.update(sunDir, sunColor, fogDensityScale);
     lakeMat.uniforms.uTime.value = elapsed;
     lakeMat.uniforms.uSunDir.value.copy(sunDir).normalize();
     lakeMat.uniforms.uSunColor.value.copy(sunColor);
+    lakeMat.uniforms.uPlayerPos.value.set(playerX, playerZ);
+    lakeMat.uniforms.uPlayerWake.value = playerWaterWake;
 
     lakeMistMat.uniforms.uTime.value = elapsed;
     lakeMistMat.uniforms.uSunDir.value.copy(sunDir).normalize();
@@ -1330,6 +1497,7 @@ export function createAlpineZone(opts: {
     update,
     renderReflection,
     dispose: () => {
+      disposedFlag = true;
       for (const d of disposables) d.dispose();
     },
   };

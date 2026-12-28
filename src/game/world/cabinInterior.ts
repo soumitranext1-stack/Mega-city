@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 
+const BASE = import.meta.env.BASE_URL;
+
 export interface CabinInteriorHandle {
   /** Exact interior position & yaw in world space for stepping directly inside the cabin */
   interiorSpawn: {
@@ -11,6 +13,7 @@ export interface CabinInteriorHandle {
     camYaw: number;
     camPitch: number;
   };
+  ensureLoaded: () => void;
   update: (elapsed: number) => void;
   dispose: () => void;
 }
@@ -152,16 +155,16 @@ export function buildCabinInterior(opts: {
   const texLoader = new THREE.TextureLoader();
 
   // Real downloaded PBR wood plank floor textures
-  const plankDiff = track(texLoader.load('/assets/textures/brown_planks_04/diff.jpg'));
+  const plankDiff = track(texLoader.load(`${BASE}assets/textures/brown_planks_04/diff.jpg`));
   plankDiff.colorSpace = THREE.SRGBColorSpace;
   plankDiff.wrapS = plankDiff.wrapT = THREE.RepeatWrapping;
   plankDiff.repeat.set(3, 2.5);
 
-  const plankRough = track(texLoader.load('/assets/textures/brown_planks_04/rough.jpg'));
+  const plankRough = track(texLoader.load(`${BASE}assets/textures/brown_planks_04/rough.jpg`));
   plankRough.wrapS = plankRough.wrapT = THREE.RepeatWrapping;
   plankRough.repeat.set(3, 2.5);
 
-  const brickDiff = track(texLoader.load('/assets/textures/brick_wall_001/diff.jpg'));
+  const brickDiff = track(texLoader.load(`${BASE}assets/textures/brick_wall_001/diff.jpg`));
   brickDiff.colorSpace = THREE.SRGBColorSpace;
   brickDiff.wrapS = brickDiff.wrapT = THREE.RepeatWrapping;
   brickDiff.repeat.set(1.6, 2.0);
@@ -389,76 +392,105 @@ export function buildCabinInterior(opts: {
     );
   };
 
-  // 1. Rustic wooden cabin table centered on the woven rug
-  loadModel('/assets/cabin/WoodenTable_02/WoodenTable_02_1k.gltf', {
-    height: 0.78,
-    x: -0.22,
-    z: 0.18,
-    ry: 0,
-  });
+  // Lazy-load all 9 real CC0 Poly Haven cabin interior GLTF models when player visits Alpine Valley/cabin
+  let modelsStarted = false;
+  const ensureLoaded = () => {
+    if (modelsStarted || disposed) return;
+    modelsStarted = true;
 
-  // 2. Two wooden cabin chairs seated neatly at the table
-  loadModel('/assets/cabin/WoodenChair_01/WoodenChair_01_1k.gltf', {
-    height: 0.92,
-    x: -0.95,
-    z: 0.16,
-    ry: Math.PI * 0.48,
-  });
-  loadModel('/assets/cabin/WoodenChair_01/WoodenChair_01_1k.gltf', {
-    height: 0.92,
-    x: 0.55,
-    z: -0.35,
-    ry: -Math.PI * 0.65,
-  });
-
-  // 3. Cozy fireplace armchair angled toward the crackling hearth
-  loadModel('/assets/cabin/ArmChair_01/ArmChair_01_1k.gltf', {
-    height: 0.94,
-    x: 1.85,
-    z: -1.35,
-    ry: Math.PI * 0.34,
-  });
-
-  // 4. Wooden bookshelf placed against the back timber wall
-  loadModel('/assets/cabin/Shelf_01/Shelf_01_1k.gltf', {
-    height: 1.95,
-    x: 0.45,
-    z: -2.62,
-    ry: 0,
-  });
-
-  // 5. Encyclopedia book set resting neatly on top of the wooden table
-  loadModel('/assets/cabin/book_encyclopedia_set_01/book_encyclopedia_set_01_1k.gltf', {
-    height: 0.24,
-    x: -0.52,
-    y: baseFloor + 0.77,
-    z: 0.08,
-    ry: 0.28,
-  });
-
-  // 6. Authentic wooden cabin lantern resting right on the table with glowing warm orange core!
-  loadModel('/assets/cabin/wooden_lantern_01/wooden_lantern_01_1k.gltf', {
-    height: 0.38,
-    x: -0.02,
-    y: baseFloor + 0.77,
-    z: 0.24,
-    ry: -0.35,
-    onLoaded: (obj) => {
-      const core = new THREE.Mesh(
-        track(new THREE.SphereGeometry(0.055, 10, 8)),
-        track(
+    loadModel(`${BASE}assets/cabin/WoodenTable_02/WoodenTable_02_1k.gltf`, {
+      height: 0.78,
+      x: -0.22,
+      z: 0.18,
+      ry: 0,
+    });
+    loadModel(`${BASE}assets/cabin/WoodenChair_01/WoodenChair_01_1k.gltf`, {
+      height: 0.92,
+      x: -0.95,
+      z: 0.16,
+      ry: Math.PI * 0.48,
+    });
+    loadModel(`${BASE}assets/cabin/WoodenChair_01/WoodenChair_01_1k.gltf`, {
+      height: 0.92,
+      x: 0.55,
+      z: -0.35,
+      ry: -Math.PI * 0.65,
+    });
+    loadModel(`${BASE}assets/cabin/ArmChair_01/ArmChair_01_1k.gltf`, {
+      height: 0.94,
+      x: 1.85,
+      z: -1.35,
+      ry: Math.PI * 0.34,
+    });
+    loadModel(`${BASE}assets/cabin/Shelf_01/Shelf_01_1k.gltf`, {
+      height: 1.95,
+      x: 0.45,
+      z: -2.62,
+      ry: 0,
+    });
+    loadModel(`${BASE}assets/cabin/book_encyclopedia_set_01/book_encyclopedia_set_01_1k.gltf`, {
+      height: 0.24,
+      x: -0.52,
+      y: baseFloor + 0.77,
+      z: 0.08,
+      ry: 0.28,
+    });
+    loadModel(`${BASE}assets/cabin/wooden_lantern_01/wooden_lantern_01_1k.gltf`, {
+      height: 0.38,
+      x: -0.02,
+      y: baseFloor + 0.77,
+      z: 0.24,
+      ry: -0.35,
+      onLoaded: (obj) => {
+        const core = new THREE.Mesh(
+          track(new THREE.SphereGeometry(0.055, 10, 8)),
+          track(
+            new THREE.MeshStandardMaterial({
+              color: 0xffd27a,
+              emissive: 0xff8a24,
+              emissiveIntensity: 4.5,
+              toneMapped: false,
+            }),
+          ),
+        );
+        core.position.set(0, 0.16, 0);
+        obj.add(core);
+      },
+    });
+    loadModel(`${BASE}assets/cabin/vintage_wooden_drawer_01/vintage_wooden_drawer_01_1k.gltf`, {
+      height: 0.86,
+      x: -1.32,
+      z: -2.62,
+      ry: 0,
+    });
+    loadModel(`${BASE}assets/cabin/ceramic_vase_01/ceramic_vase_01_1k.gltf`, {
+      height: 0.34,
+      x: -1.32,
+      y: baseFloor + 0.86,
+      z: -2.62,
+      ry: 0.35,
+    });
+    loadModel(`${BASE}assets/cabin/brass_candleholders/brass_candleholders_1k.gltf`, {
+      height: 0.28,
+      x: 3.32,
+      y: baseFloor + 1.69,
+      z: -0.35,
+      ry: -Math.PI * 0.5,
+      onLoaded: (obj) => {
+        const tipMat = track(
           new THREE.MeshStandardMaterial({
-            color: 0xffd27a,
-            emissive: 0xff8a24,
-            emissiveIntensity: 4.5,
+            color: 0xffe49c,
+            emissive: 0xff9a2e,
+            emissiveIntensity: 4.0,
             toneMapped: false,
           }),
-        ),
-      );
-      core.position.set(0, 0.16, 0);
-      obj.add(core);
-    },
-  });
+        );
+        const tip = new THREE.Mesh(track(new THREE.ConeGeometry(0.018, 0.055, 6)), tipMat);
+        tip.position.set(0, 0.27, 0);
+        obj.add(tip);
+      },
+    });
+  };
 
   // Compute exact world-space camera perch inside the cabin showing table, lantern, books, chairs, armchair, shelf, bed & crackling fireplace!
   cabinRoot.updateMatrixWorld(true);
@@ -476,6 +508,7 @@ export function buildCabinInterior(opts: {
       camYaw: interiorYaw,
       camPitch: 0.08,
     },
+    ensureLoaded,
     update: (elapsed: number) => {
       const flicker =
         1.0 + Math.sin(elapsed * 11.4) * 0.12 + Math.sin(elapsed * 19.2) * 0.07;

@@ -60,6 +60,7 @@ export default function App() {
   const [forceTouch, setForceTouch] = useState(false);
   const [isTouchViewport, setIsTouchViewport] = useState(false);
   const [isPortraitMobile, setIsPortraitMobile] = useState(false);
+  const [bootError, setBootError] = useState<string | null>(null);
 
   // Detect touch capability and portrait orientation (landscape-first enforcement)
   useEffect(() => {
@@ -75,7 +76,7 @@ export default function App() {
     return () => window.removeEventListener('resize', checkViewport);
   }, []);
 
-  // Mount Three.js engine exactly once
+  // Mount Three.js engine exactly once with safe error guard so a GPU failure never produces a blank white page
   useEffect(() => {
     const mount = mountRef.current;
     if (!mount) return;
@@ -85,19 +86,24 @@ export default function App() {
     const initialView: 'city' | 'alpine' | 'cabin' =
       viewParam === 'cabin' ? 'cabin' : viewParam === 'alpine' ? 'alpine' : 'city';
 
-    const engine = new MegaCityEngine(mount, {
-      autostart,
-      initialView,
-      onHudUpdate: (snap) => setHud(snap),
-      onInteractLandmark: (lm) => {
-        setActiveLandmark(lm);
-        document.body.dataset.lastInteraction = lm.id;
-      },
-    });
-    engineRef.current = engine;
+    let engine: MegaCityEngine | null = null;
+    try {
+      engine = new MegaCityEngine(mount, {
+        autostart,
+        initialView,
+        onHudUpdate: (snap) => setHud(snap),
+        onInteractLandmark: (lm) => {
+          setActiveLandmark(lm);
+          document.body.dataset.lastInteraction = lm.id;
+        },
+      });
+      engineRef.current = engine;
+    } catch (err) {
+      setBootError(err instanceof Error ? err.message : 'Unable to start 3D graphics engine.');
+    }
 
     return () => {
-      engine.dispose();
+      engine?.dispose();
       engineRef.current = null;
     };
   }, []);
@@ -175,7 +181,30 @@ export default function App() {
         </div>
       )}
 
-      {hud.phase === 'title' && (
+      {bootError && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-6 text-center text-[#F4F1EA]"
+          style={{ backgroundColor: '#101824' }}
+          role="alert"
+        >
+          <div className="max-w-sm">
+            <h2 className="font-display text-3xl font-bold uppercase tracking-wider">
+              3D View Unavailable
+            </h2>
+            <p className="mt-2 text-sm text-[#B8C4D2]">{bootError}</p>
+            <button
+              type="button"
+              onClick={() => window.location.reload()}
+              className="mt-4 px-5 py-2.5 bg-[#C9742A] hover:bg-[#D98338] text-[#FBF9F5] text-sm font-semibold uppercase tracking-wide cursor-pointer"
+              style={{ borderRadius: '4px' }}
+            >
+              Reload Preview
+            </button>
+          </div>
+        </div>
+      )}
+
+      {!bootError && hud.phase === 'title' && (
         <TitleOverlay
           qualityPreset={hud.qualityPreset}
           onStart={() => engineRef.current?.setPhase('playing')}

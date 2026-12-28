@@ -14,7 +14,17 @@ import {
   resolvePlayerMovingCollisions,
   shortestAngleDelta,
 } from '../rules';
-import { ALPINE_CONFIG, sampleAlpineHeight } from '../world/alpineMath';
+import {
+  ALPINE_CONFIG,
+  CABIN_TRANSFORM,
+  cabinLocalToWorld,
+  isInsideCabinRoom,
+  resolveCabinCollisions,
+  sampleAlpineHeight,
+  sampleCabinOrDockGroundY,
+  sampleMinCameraFloorY,
+  worldToCabinLocal,
+} from '../world/alpineMath';
 
 export interface VirtualInput {
   moveX: number; // -1 left .. +1 right
@@ -257,19 +267,23 @@ export class PlayerController {
       npcCircles,
       1_000_000,
     );
-    this.x = resolved.x;
-    this.z = resolved.z;
+    // Resolve cabin walls, doorway jambs, porch posts & interior furniture cleanly
+    const cabinSafe = resolveCabinCollisions(resolved.x, resolved.z, PLAYER_CONFIG.radius);
+    this.x = cabinSafe.x;
+    this.z = cabinSafe.z;
 
-    // Follow flat city road/sidewalk heights inside Mega City, or infinite alpine terrain outside!
+    // Follow flat city road/sidewalk heights inside Mega City, or infinite alpine terrain/cabin/dock outside!
     const absX = Math.abs(this.x);
     const absZ = Math.abs(this.z);
     let targetGroundY: number;
     if (absX > ALPINE_CONFIG.cityHalfExtent || absZ > ALPINE_CONFIG.cityHalfExtent) {
-      if (Math.hypot(this.x - 26, this.z - -308) < 4.2) {
-        targetGroundY = 1.99;
+      const sample = sampleAlpineHeight(this.x, this.z);
+      const structureY = sampleCabinOrDockGroundY(this.x, this.z, sample.height);
+      if (structureY !== null) {
+        targetGroundY = structureY;
       } else {
-        const sample = sampleAlpineHeight(this.x, this.z);
-        targetGroundY = Math.max(ALPINE_CONFIG.waterLevel + 0.15, sample.height);
+        // Allow ankle/knee-deep wading into the lake so water ripple/splash waves respond to footsteps!
+        targetGroundY = Math.max(ALPINE_CONFIG.waterLevel - 0.36, sample.height);
       }
     } else {
       let onRoad = false;
@@ -330,6 +344,31 @@ export class PlayerController {
       this.z + Math.cos(this.camYaw) * horiz,
     );
 
+    // Prevent camera from clipping through cabin walls/floor/ceiling when player is indoors
+    if (isInsideCabinRoom(this.x, this.z)) {
+      const localCam = worldToCabinLocal(_camGoal.x, _camGoal.z);
+      const clampedLX = Math.max(-3.62, Math.min(3.62, localCam.lx));
+      const clampedLZ = Math.max(-2.68, Math.min(2.74, localCam.lz));
+      const cw = cabinLocalToWorld(clampedLX, clampedLZ);
+      _camGoal.x = cw.wx;
+      _camGoal.z = cw.wz;
+      _camGoal.y = Math.max(CABIN_TRANSFORM.floorY + 0.35, Math.min(CABIN_TRANSFORM.floorY + 3.05, _camGoal.y));
+    } else {
+      // Multi-sample ray check from player look target -> camera goal so hills/cliffs never hide or swallow camera
+      let maxFloor = sampleMinCameraFloorY(_camGoal.x, _camGoal.z);
+      for (let s = 1; s <= 6; s++) {
+        const t = s / 6;
+        const sx = _lookGoal.x + (_camGoal.x - _lookGoal.x) * t;
+        const sz = _lookGoal.z + (_camGoal.z - _lookGoal.z) * t;
+        const f = sampleMinCameraFloorY(sx, sz);
+        if (t > 0.72) maxFloor = Math.max(maxFloor, f);
+        else if (f > _lookGoal.y + (_camGoal.y - _lookGoal.y) * t) {
+          maxFloor = Math.max(maxFloor, f + 0.12);
+        }
+      }
+      if (_camGoal.y < maxFloor) _camGoal.y = maxFloor;
+    }
+
     if (snap) {
       this.smoothCamPos.copy(_camGoal);
       this.smoothLookAt.copy(_lookGoal);
@@ -337,6 +376,14 @@ export class PlayerController {
       const k = 1 - Math.exp(-CAMERA_CONFIG.followDamping * dt);
       this.smoothCamPos.lerp(_camGoal, k);
       this.smoothLookAt.lerp(_lookGoal, k);
+    }
+
+    // Hard final safety clamp on smoothed position so camera never dips underground even mid-lerp
+    const finalFloor = isInsideCabinRoom(this.x, this.z)
+      ? CABIN_TRANSFORM.floorY + 0.3
+      : sampleMinCameraFloorY(this.smoothCamPos.x, this.smoothCamPos.z);
+    if (this.smoothCamPos.y < finalFloor) {
+      this.smoothCamPos.y = finalFloor;
     }
 
     camera.position.copy(this.smoothCamPos);

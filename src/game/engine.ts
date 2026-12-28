@@ -58,6 +58,7 @@ import {
 } from './rules';
 import { createProceduralTextures, type ProceduralTextureSet } from './textures';
 import { buildMegaCity, type CityWorld } from './world/cityBuilder';
+import { createSurfaceWalkEffects, type SurfaceWalkEffects } from './world/surfaceWalkEffects';
 import { CITY_SPAWN, DISTRICTS, LANDMARKS, PEDESTRIAN_PATHS } from './world/districts';
 import {
   applyRealPbrTextures,
@@ -391,6 +392,7 @@ export class MegaCityEngine {
   private mats: CityMaterials;
   private city: CityWorld;
   private alpineZone: AlpineZoneHandle;
+  private surfaceEffects: SurfaceWalkEffects;
   private infiniteChunks: InfiniteChunkStreamer;
   private traffic: TrafficSystem;
   private particles: ParticlePool;
@@ -637,6 +639,9 @@ export class MegaCityEngine {
     });
     this.scene.add(this.infiniteChunks.root);
 
+    this.surfaceEffects = createSurfaceWalkEffects();
+    this.scene.add(this.surfaceEffects.group);
+
     // 7. Traffic Pool, Wheel Snow Spray (Prompt 9), Volumetric Haze/Shafts (Prompt 10) & Particle Pool
     this.traffic = new TrafficSystem(this.mats, 22);
     this.scene.add(this.traffic.group);
@@ -817,7 +822,11 @@ export class MegaCityEngine {
     // 11. Apply quality profile & pre-warm shaders on GPU
     this.applyQualityPreset('auto');
     if (!this.isSoftwareGl) {
-      this.renderer.compile(this.scene, this.camera);
+      try {
+        this.renderer.compile(this.scene, this.camera);
+      } catch {
+        // Fallback cleanly to lazy shader compilation if driver rejects pre-compile
+      }
     }
 
     // 12. Bind DOM listeners & ResizeObserver
@@ -1982,7 +1991,7 @@ export class MegaCityEngine {
         this.updateTitleCamera(this.elapsed);
         this.updateFountainEffects(dt);
         this.city.petals.update(dt);
-        if (this.renderer.shadowMap.enabled && (!this.lightingSettled || this.shadowFrameCounter % 4 === 0)) {
+        if (this.renderer.shadowMap.enabled && !this.lightingSettled) {
           this.renderer.shadowMap.needsUpdate = true;
         }
       } else if (this.phase === 'playing') {
@@ -2227,12 +2236,26 @@ export class MegaCityEngine {
         );
         this.city.updateSnowSSS(this.skyUniforms.uSunDir.value, this.sunLight.color);
         const fogHazeScale = Math.max(0.25, this.graphicsSettings.fogDensity * this.weatherParams.fogMultiplier);
+        const walkFx = this.surfaceEffects.update({
+          dt,
+          playerX: this.controller.x,
+          playerY: this.controller.y,
+          playerZ: this.controller.z,
+          playerYaw: this.controller.yaw,
+          speed: this.controller.speed,
+          grounded: this.controller.grounded,
+          justLanded: this.controller.justLanded,
+          isSnowWeather: this.weatherParams.snowRate > 0.25,
+        });
         this.alpineZone.update(
           this.elapsed,
           dt,
           this.skyUniforms.uSunDir.value,
           this.sunLight.color,
           fogHazeScale,
+          this.controller.x,
+          this.controller.z,
+          walkFx.waterWake,
         );
         this.infiniteChunks.updateAtmosphere(
           this.elapsed,
@@ -2360,6 +2383,7 @@ export class MegaCityEngine {
 
     this.city.dispose();
     this.alpineZone.dispose();
+    this.surfaceEffects.dispose();
     this.infiniteChunks.dispose();
     this.traffic.dispose();
     this.wheelSnow.dispose();
