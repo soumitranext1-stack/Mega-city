@@ -64,7 +64,9 @@ import {
   applyRealPbrTextures,
   type ExternalAssetPack,
   loadExternalPropModels,
+  loadNatureModels,
   loadUrbanHdri,
+  type NatureAssetPack,
 } from './world/externalAssets';
 import { TrafficSystem } from './world/traffic';
 
@@ -319,6 +321,7 @@ export class MegaCityEngine {
   private audio = new ProceduralAudio();
   private envRT: THREE.WebGLRenderTarget;
   private externalPack: ExternalAssetPack | null = null;
+  private naturePack: NatureAssetPack | null = null;
   private disposeRealTextures: (() => void) | null = null;
   private skyDome: THREE.Mesh;
   private skyUniforms: {
@@ -592,7 +595,19 @@ export class MegaCityEngine {
         return;
       }
       this.externalPack = pack;
-      this.city.populateExternalProps(pack);
+      this.city.populateExternalProps(pack, this.renderer);
+      if (this.renderer.shadowMap.enabled) {
+        this.renderer.shadowMap.needsUpdate = true;
+      }
+    });
+
+    void loadNatureModels(maxAniso, this.isSoftwareGl).then((pack) => {
+      if (this.disposed) {
+        pack.dispose();
+        return;
+      }
+      this.naturePack = pack;
+      this.city.populateNatureAssets(this.renderer, pack);
       if (this.renderer.shadowMap.enabled) {
         this.renderer.shadowMap.needsUpdate = true;
       }
@@ -1652,6 +1667,7 @@ export class MegaCityEngine {
     }
     this.animePack?.dispose();
     this.externalPack?.dispose();
+    this.naturePack?.dispose();
     this.disposeRealTextures?.();
     this.mats.dispose();
     this.textures.dispose();

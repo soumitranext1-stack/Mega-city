@@ -29,7 +29,12 @@ import {
   ROAD_HALF_WIDTH,
   ROAD_LINES,
 } from './districts';
-import { type ExternalAssetPack, instantiateProp, type PropPlacement } from './externalAssets';
+import {
+  type ExternalAssetPack,
+  instantiateProp,
+  type NatureAssetPack,
+  type PropPlacement,
+} from './externalAssets';
 import {
   buildRealisticTree,
   buildTreeProxy,
@@ -38,7 +43,13 @@ import {
   type FoliageAssetBank,
   type TreeSpecies,
 } from './foliage';
-import { buildRealisticLawns, buildRealisticPlanter } from './landscaping';
+import { bakeObjectImpostor, createNear3DFar2DLod, type ImpostorAsset } from './impostor';
+import {
+  buildRealisticLawns,
+  buildRealisticPlanter,
+  mountRealNatureAssets,
+  type PlanterUpgradeHandle,
+} from './landscaping';
 
 export interface CityWorld {
   root: THREE.Group;
@@ -50,7 +61,8 @@ export interface CityWorld {
   petals: FallingPetalsSystem;
   foliageBank: FoliageAssetBank;
   syncLawnTextures: () => void;
-  populateExternalProps: (pack: ExternalAssetPack) => void;
+  populateExternalProps: (pack: ExternalAssetPack, renderer?: THREE.WebGLRenderer) => void;
+  populateNatureAssets: (renderer: THREE.WebGLRenderer, pack: NatureAssetPack) => void;
   updateStreaming: (playerX: number, playerZ: number, radius: number) => number;
   updateLandmarkMarkers: (playerX: number, playerZ: number) => void;
   dispose: () => void;
@@ -75,6 +87,9 @@ export function buildMegaCity(
   const proxyChunks = new Map<string, THREE.Group>();
   const localMaterials: THREE.Material[] = [];
   const localTextures: THREE.Texture[] = [];
+  const propImpostors: ImpostorAsset[] = [];
+  const planterHandles: PlanterUpgradeHandle[] = [];
+  let disposeMountedNature: (() => void) | null = null;
 
   const accentMatCache = new Map<number, THREE.MeshBasicMaterial>();
   const getAccentMat = (hex: number): THREE.MeshBasicMaterial => {
@@ -457,28 +472,33 @@ export function buildMegaCity(
   );
   const syncLawnTextures = (): void => {
     for (const item of lawnRes.lawnMaterials) {
-      if (mats.grass.map) {
-        const t = mats.grass.map.clone();
-        t.repeat.set(item.repeatX, item.repeatY);
-        t.needsUpdate = true;
-        item.mat.map = t;
-        localTextures.push(t);
-      }
+      // Keep crisp manicured park lawn CanvasTexture as albedo so mowed bands & clover never mipmap flat;
+      // layer real scanned Grass005 normal/roughness/AO maps for close-up micro-blade sunlight relief!
       if (mats.grass.normalMap) {
         const t = mats.grass.normalMap.clone();
-        t.repeat.set(item.repeatX, item.repeatY);
+        t.repeat.set(item.repeatX * 2, item.repeatY * 2);
         t.needsUpdate = true;
         item.mat.normalMap = t;
-        item.mat.normalScale.set(1.45, 1.45);
+        item.mat.normalScale.set(1.25, 1.25);
         localTextures.push(t);
       }
       if (mats.grass.roughnessMap) {
         const t = mats.grass.roughnessMap.clone();
-        t.repeat.set(item.repeatX, item.repeatY);
+        t.repeat.set(item.repeatX * 2, item.repeatY * 2);
         t.needsUpdate = true;
         item.mat.roughnessMap = t;
         localTextures.push(t);
       }
+      if (mats.grass.aoMap) {
+        const t = mats.grass.aoMap.clone();
+        t.repeat.set(item.repeatX * 2, item.repeatY * 2);
+        t.channel = 0;
+        t.needsUpdate = true;
+        item.mat.aoMap = t;
+        item.mat.aoMapIntensity = 0.45;
+        localTextures.push(t);
+      }
+      item.mat.color.setHex(0xffffff);
       item.mat.needsUpdate = true;
     }
   };
@@ -577,11 +597,23 @@ export function buildMegaCity(
   addStatic(buildPergola(mats), -16.5, swH + 0.34, -22.5, 0, { w: 7.4, d: 4.2, pad: 0.1 });
   addStatic(buildPergola(mats), 16.5, swH + 0.34, -22.5, 0, { w: 7.4, d: 4.2, pad: 0.1 });
 
-  // Realistic sculpted granite planters with real alpha-cutout shrubs, ornamental grasses & clustered blooms
-  addStatic(buildRealisticPlanter(mats, foliageBank.leafMat.oak, { width: 3.2, depth: 1.3, flower: 'gold', seed: 101 }), -6.2, swH, 23, 0, { w: 3.2, d: 1.3 });
-  addStatic(buildRealisticPlanter(mats, foliageBank.leafMat.oak, { width: 3.2, depth: 1.3, flower: 'lavender', seed: 202 }), 6.2, swH, 23, 0, { w: 3.2, d: 1.3 });
-  addStatic(buildRealisticPlanter(mats, foliageBank.leafMat.oak, { width: 3.0, depth: 1.25, flower: 'lavender', seed: 303 }), -6.2, swH, -15, 0, { w: 3.0, d: 1.25 });
-  addStatic(buildRealisticPlanter(mats, foliageBank.leafMat.oak, { width: 3.0, depth: 1.25, flower: 'gold', seed: 404 }), 6.2, swH, -15, 0, { w: 3.0, d: 1.25 });
+  // Realistic sculpted granite planters (upgrade cleanly to real shrub_02 + orange flower_gazania + lavender spikes)
+  const planterConfigs: Array<{ x: number; z: number; w: number; d: number; flower: 'gold' | 'lavender'; seed: number }> = [
+    { x: -6.2, z: 23, w: 3.2, d: 1.3, flower: 'gold', seed: 101 },
+    { x: 6.2, z: 23, w: 3.2, d: 1.3, flower: 'lavender', seed: 202 },
+    { x: -6.2, z: -15, w: 3.0, d: 1.25, flower: 'lavender', seed: 303 },
+    { x: 6.2, z: -15, w: 3.0, d: 1.25, flower: 'gold', seed: 404 },
+  ];
+  for (const pc of planterConfigs) {
+    const built = buildRealisticPlanter(mats, foliageBank.leafMat.oak, {
+      width: pc.w,
+      depth: pc.d,
+      flower: pc.flower,
+      seed: pc.seed,
+    });
+    planterHandles.push(built.upgradeHandle);
+    addStatic(built.group, pc.x, swH, pc.z, 0, { w: pc.w, d: pc.d });
+  }
 
   // Civic Wayfinding Map Kiosk beside South-East plaza approach
   addStatic(buildWayfindingKiosk(mats, maxAnisotropy), 6.2, swH, 32, -0.35, { w: 1.6, d: 0.6 });
@@ -1232,7 +1264,7 @@ export function buildMegaCity(
   };
 
   // --- 15. POPULATE REAL CC0 POLY HAVEN GLTF PROPS & FERRARI SHOWCASE CARS ---
-  const populateExternalProps = (pack: ExternalAssetPack): void => {
+  const populateExternalProps = (pack: ExternalAssetPack, renderer?: THREE.WebGLRenderer): void => {
     const placements: PropPlacement[] = [
       // Hero Ferrari showcase cars (Draco GLB from Three.js official examples)
       { id: 'ferrari', x: 10, y: swH, z: -64, rotY: Math.PI * 0.25, paintHex: 0xc21e1e, collider: { w: 2.0, d: 4.5, pad: 0.15 } },
@@ -1280,17 +1312,64 @@ export function buildMegaCity(
       { id: 'bench_vice_01', x: -22.2, y: swH + 0.86, z: 15.8, rotY: 0.5, targetHeight: 0.24 },
     ];
 
+    // Bake crisp 2D photo impostors once per repeated street-prop type so distant views swap 3D -> 4-tri photo quads
+    const cachedImpostors = new Map<string, ImpostorAsset>();
+    const getOrBakeImpostor = (id: PropPlacement['id'], scaledSample: THREE.Group): ImpostorAsset | null => {
+      if (!renderer) return null;
+      if (id !== 'street_lamp_01' && id !== 'painted_wooden_bench' && id !== 'planter_box_01') {
+        return null;
+      }
+      let imp = cachedImpostors.get(id);
+      if (!imp) {
+        imp = bakeObjectImpostor(renderer, scaledSample, {
+          size: 256,
+          alphaTest: 0.3,
+          viewElevation: 0.12,
+        });
+        cachedImpostors.set(id, imp);
+        propImpostors.push(imp);
+      }
+      return imp;
+    };
+
     for (const pl of placements) {
       const inst = instantiateProp(pack, pl);
       if (!inst) continue;
-      addStatic(inst, pl.x, pl.y, pl.z, pl.rotY, pl.collider);
+      // Wrap repeated props inside near-3D / far-2D-photo THREE.LOD for smooth GPU scaling
+      const imp = getOrBakeImpostor(pl.id, inst);
+      if (imp) {
+        // Reset inst local transform before wrapping inside LOD
+        inst.position.set(0, 0, 0);
+        inst.rotation.set(0, 0, 0);
+        const switchDist = pl.id === 'street_lamp_01' ? 38 : 30;
+        const lod = createNear3DFar2DLod(inst, imp, switchDist, { cullDist: 165 });
+        addStatic(lod, pl.x, pl.y, pl.z, pl.rotY, pl.collider);
+
+        // Also register ultra-lightweight 4-tri 2D photo stand-in inside proxyChunk for distant streetlamps
+        if (pl.id === 'street_lamp_01') {
+          const farLamp = new THREE.Mesh(imp.crossGeo, imp.material);
+          farLamp.userData.sharedImpostor = true;
+          farLamp.position.set(pl.x, pl.y, pl.z);
+          farLamp.rotation.y = pl.rotY;
+          getProxyChunk(pl.x, pl.z).add(farLamp);
+        }
+      } else {
+        addStatic(inst, pl.x, pl.y, pl.z, pl.rotY, pl.collider);
+      }
     }
     // Re-sync chunk visibility so newly added props obey active streaming radius
     lastKey = '';
-    updateStreaming(0, 27, Math.max(2, lastRadius));
+    updateStreaming(0, 27, Math.max(1, lastRadius));
   };
 
-  updateStreaming(0, 27, 3);
+  const populateNatureAssets = (renderer: THREE.WebGLRenderer, pack: NatureAssetPack): void => {
+    disposeMountedNature?.();
+    disposeMountedNature = mountRealNatureAssets(renderer, pack, lawnRes, planterHandles, getChunk);
+    lastKey = '';
+    updateStreaming(0, 27, Math.max(1, lastRadius));
+  };
+
+  updateStreaming(0, 27, 2);
   updateLandmarkMarkers(0, 27);
 
   return {
@@ -1304,12 +1383,17 @@ export function buildMegaCity(
     foliageBank,
     syncLawnTextures,
     populateExternalProps,
+    populateNatureAssets,
     updateStreaming,
     updateLandmarkMarkers,
     dispose: () => {
+      disposeMountedNature?.();
+      for (const imp of propImpostors) imp.dispose();
       root.traverse((obj) => {
         if (obj instanceof THREE.Mesh || obj instanceof THREE.InstancedMesh) {
-          if (!obj.userData.sharedTreeGeo) obj.geometry.dispose();
+          if (!obj.userData.sharedTreeGeo && !obj.userData.sharedImpostor) {
+            obj.geometry.dispose();
+          }
           if ((obj.userData.isWaterRipple || obj.userData.localPlanterMat) && obj.material instanceof THREE.Material) {
             obj.material.dispose();
           }

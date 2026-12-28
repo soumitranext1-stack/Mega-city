@@ -1,5 +1,7 @@
 import * as THREE from 'three';
 import { type CityMaterials } from '../materials';
+import { type NatureAssetPack } from './externalAssets';
+import { bakeObjectImpostor, createNear3DFar2DLod, type ImpostorAsset } from './impostor';
 
 function mulberry32(seed: number): () => number {
   let a = seed >>> 0;
@@ -13,75 +15,80 @@ function mulberry32(seed: number): () => number {
 }
 
 /**
- * Curved multi-blade grass tuft geometry with smooth bottom-to-top AO vertex colors
- * so a single InstancedMesh draw call fills civic lawns with soft swaying-looking blades.
+ * Generates a crisp, seamless manicured-park-lawn CanvasTexture with subtle mowed
+ * stripes, dappled sunlight/clover variation, and soft blade clusters that stay rich
+ * and detailed even at low anisotropy / far viewing angles (where ultra-fine 1K noise
+ * mipmaps flat!).
  */
-export function createGrassTuftGeometry(): THREE.BufferGeometry {
-  const pos: number[] = [];
-  const norm: number[] = [];
-  const col: number[] = [];
-  const idx: number[] = [];
+function createManicuredLawnTexture(seed = 42): THREE.CanvasTexture {
+  const size = 512;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+  const rng = mulberry32(seed);
 
-  const bladeCount = 5;
-  const baseColor = new THREE.Color(0x4b6b31);
-  const tipColor = new THREE.Color(0x9ec466);
-  const tmpColor = new THREE.Color();
+  // Base sunlit park turf
+  ctx.fillStyle = '#53802f';
+  ctx.fillRect(0, 0, size, size);
 
-  for (let b = 0; b < bladeCount; b++) {
-    const yaw = (b / bladeCount) * Math.PI * 2 + (b % 2) * 0.32;
-    const cosY = Math.cos(yaw);
-    const sinY = Math.sin(yaw);
-    const h = 0.16 + (b % 3) * 0.045;
-    const lean = 0.08 + (b % 2) * 0.045;
-    const baseW = 0.028;
-    const ox = Math.cos(yaw + 1.2) * 0.04;
-    const oz = Math.sin(yaw + 1.2) * 0.04;
-
-    const vBase = pos.length / 3;
-    const segs = 2;
-    for (let s = 0; s <= segs; s++) {
-      const t = s / segs;
-      const w = baseW * (1 - t * 0.85);
-      const y = h * t;
-      const out = lean * t * t;
-      tmpColor.copy(baseColor).lerp(tipColor, Math.pow(t, 0.8));
-
-      const px = ox + cosY * out;
-      const pz = oz + sinY * out;
-      // Right vector perpendicular to blade lean direction
-      const rx = -sinY * w;
-      const rz = cosY * w;
-
-      if (s < segs) {
-        pos.push(px - rx, y, pz - rz, px + rx, y, pz + rz);
-        norm.push(cosY * 0.25, 0.96, sinY * 0.25, cosY * 0.25, 0.96, sinY * 0.25);
-        col.push(
-          tmpColor.r, tmpColor.g, tmpColor.b,
-          tmpColor.r, tmpColor.g, tmpColor.b,
-        );
-      } else {
-        // Tapered pointed grass tip
-        pos.push(px, y, pz);
-        norm.push(cosY * 0.3, 0.95, sinY * 0.3);
-        col.push(tmpColor.r, tmpColor.g, tmpColor.b);
-      }
-    }
-    // 2 quads -> 1 base quad + 1 tip triangle
-    idx.push(vBase, vBase + 2, vBase + 1, vBase + 1, vBase + 2, vBase + 3);
-    idx.push(vBase + 2, vBase + 4, vBase + 3);
+  // Clear manicured mowed-lawn directional bands (survives distance mipmaps cleanly!)
+  for (let i = 0; i < 4; i++) {
+    ctx.fillStyle = i % 2 === 0 ? 'rgba(142, 188, 84, 0.34)' : 'rgba(38, 68, 18, 0.28)';
+    ctx.fillRect(i * (size / 4), 0, size / 4, size);
   }
 
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  geo.setAttribute('normal', new THREE.Float32BufferAttribute(norm, 3));
-  geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
-  geo.setIndex(idx);
-  return geo;
+  // Organic dappled clover & lush turf patches (large soft shapes resist mip blur)
+  for (let i = 0; i < 180; i++) {
+    const x = rng() * size;
+    const y = rng() * size;
+    const r = 16 + rng() * 44;
+    const light = rng() > 0.46;
+    const grad = ctx.createRadialGradient(x, y, 2, x, y, r);
+    grad.addColorStop(0, light ? 'rgba(140, 190, 74, 0.28)' : 'rgba(34, 62, 18, 0.28)');
+    grad.addColorStop(1, 'rgba(83, 128, 47, 0)');
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Crisp overlapping grass tuft strokes (tileable micro-to-mid detail visible at eye level)
+  for (let i = 0; i < 4800; i++) {
+    const x = rng() * size;
+    const y = rng() * size;
+    const len = 7 + rng() * 12;
+    const tilt = (rng() - 0.5) * 7;
+    const shade = rng();
+    if (shade < 0.34) ctx.strokeStyle = 'rgba(32, 60, 16, 0.56)';
+    else if (shade < 0.72) ctx.strokeStyle = 'rgba(98, 152, 46, 0.56)';
+    else ctx.strokeStyle = 'rgba(164, 208, 96, 0.54)';
+    ctx.lineWidth = 1.6 + rng() * 1.4;
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+    ctx.lineTo(x + tilt, y - len);
+    ctx.stroke();
+  }
+
+  // Tiny subtle sunlit clover/daisy specks
+  for (let i = 0; i < 95; i++) {
+    ctx.fillStyle = rng() > 0.35 ? 'rgba(176, 222, 112, 0.52)' : 'rgba(246, 242, 212, 0.6)';
+    ctx.beginPath();
+    ctx.arc(rng() * size, rng() * size, 1.8 + rng() * 1.6, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  return tex;
 }
 
 /**
- * Gently arched double-crossed foliage spray card with bottom-to-top AO vertex colors,
- * designed specifically to pair with the real photographic oak_color.png alpha-cutout material.
+ * Gently arched triple-crossed foliage spray card used only as an instant pre-glTF
+ * fallback before the real CC0 Poly Haven `shrub_02` asset finishes loading.
  */
 export function createShrubSprayGeometry(width = 0.9, height = 0.72): THREE.BufferGeometry {
   const pos: number[] = [];
@@ -103,7 +110,6 @@ export function createShrubSprayGeometry(width = 0.9, height = 0.72): THREE.Buff
     const baseV = pos.length / 3;
     const arch = width * 0.14;
 
-    // 3x2 grid for subtle organic dome arch
     for (let ry = 0; ry <= 2; ry++) {
       const ty = ry / 2;
       const py = ty * height;
@@ -118,14 +124,12 @@ export function createShrubSprayGeometry(width = 0.9, height = 0.72): THREE.Buff
         const wz = -localX * sinY + localZ * cosY;
 
         pos.push(wx, py, wz);
-        // Strongly upward-biased normals prevent dark backface blotches on DoubleSide shrub cards
         const nLen = Math.hypot(wx * 0.35, 1.0, wz * 0.35) || 1;
         norm.push((wx * 0.35) / nLen, 1.0 / nLen, (wz * 0.35) / nLen);
         uv.push(tx, ty);
         col.push(tmpCol.r, tmpCol.g, tmpCol.b);
       }
     }
-    // 2 quads per curved card
     idx.push(baseV, baseV + 1, baseV + 2, baseV + 1, baseV + 3, baseV + 2);
     idx.push(baseV + 2, baseV + 3, baseV + 4, baseV + 3, baseV + 5, baseV + 4);
   }
@@ -140,19 +144,18 @@ export function createShrubSprayGeometry(width = 0.9, height = 0.72): THREE.Buff
 }
 
 /**
- * Compact 3D volumetric flower geometry (crossed cupped petal rosette for marigolds,
- * or upright tiered floret spike for lavender) so blooms read vividly from walking eye-level.
+ * Compact 3D volumetric flower geometry (upright tiered lavender spike, or fallback rosette)
+ * so lavender planters stay crisp and vivid from walking eye-level.
  */
 export function createBlossomGeometry(
-  style: 'rosette' | 'spike' = 'rosette',
-  radius = 0.095,
+  style: 'rosette' | 'spike' = 'spike',
+  radius = 0.085,
 ): THREE.BufferGeometry {
   const pos: number[] = [];
   const norm: number[] = [];
   const idx: number[] = [];
 
   if (style === 'spike') {
-    // Upright multi-tier lavender panicle (~0.22m tall) visible from any side angle
     const tiers = 4;
     for (let t = 0; t < tiers; t++) {
       const f = t / (tiers - 1);
@@ -179,7 +182,6 @@ export function createBlossomGeometry(
       }
     }
   } else {
-    // Layered 3D marigold rosette: lower wide petals + raised inner cup petals
     const layers: Array<{ petals: number; r: number; h: number; tilt: number; phase: number }> = [
       { petals: 6, r: radius, h: 0.025, tilt: 0.015, phase: 0 },
       { petals: 5, r: radius * 0.7, h: 0.068, tilt: 0.042, phase: 0.45 },
@@ -215,21 +217,43 @@ export function createBlossomGeometry(
   return geo;
 }
 
+export interface NatureSlot {
+  x: number;
+  y: number;
+  z: number;
+  rotY: number;
+  scale: number;
+  variant: number;
+}
+
+export interface PlanterUpgradeHandle {
+  group: THREE.Group;
+  width: number;
+  depth: number;
+  flower: 'gold' | 'lavender';
+  seed: number;
+  fallbackFoliage: THREE.Group;
+  fallbackGoldFlowers: THREE.Group | null;
+}
+
 /**
  * Upgraded sculpted architectural planter box with stepped granite base,
- * recessed shadow reveal, organic mulch soil, real photographic alpha-cutout
- * shrub foliage sprays, arching grass blades, and multi-petal blossom clusters.
+ * recessed shadow reveal, organic mulch soil, fallback foliage that seamlessly
+ * upgrades to real CC0 `shrub_02` + vibrant orange-gold `flower_gazania`
+ * (with baked 2D photo impostor LODs), while keeping vivid purple lavender spikes!
  */
 export function buildRealisticPlanter(
   mats: CityMaterials,
   shrubLeafMat: THREE.Material,
   opts?: { width?: number; depth?: number; flower?: 'gold' | 'lavender'; seed?: number },
-): THREE.Group {
+): { group: THREE.Group; upgradeHandle: PlanterUpgradeHandle } {
   const g = new THREE.Group();
   const w = opts?.width ?? 3.2;
   const d = opts?.depth ?? 1.3;
-  const rng = mulberry32(opts?.seed ?? Math.round(w * 97 + d * 193));
-  const isLavender = opts?.flower === 'lavender';
+  const flower = opts?.flower ?? 'gold';
+  const seed = opts?.seed ?? Math.round(w * 97 + d * 193);
+  const rng = mulberry32(seed);
+  const isLavender = flower === 'lavender';
 
   // 1. Stepped architectural stone trough (plinth + reveal band + coping rim)
   const plinth = new THREE.Mesh(new THREE.BoxGeometry(w - 0.14, 0.12, d - 0.14), mats.granite);
@@ -249,7 +273,6 @@ export function buildRealisticPlanter(
   body.receiveShadow = true;
   g.add(body);
 
-  // Subtle top granite coping overhang (4 perimeter stone rails forming recessed basin)
   const rimH = 0.09;
   const rimT = 0.18;
   const copingY = 0.625;
@@ -280,122 +303,120 @@ export function buildRealisticPlanter(
   soil.receiveShadow = true;
   g.add(soil);
 
-  // 2. Real photographic alpha-cutout overflowing shrub clusters (ZERO solid green cube!)
-  const sprayGeo = createShrubSprayGeometry(0.95, 0.72);
-  sprayGeo.translate(0, 0, 0);
-  const sprayCount = Math.max(8, Math.floor(w * 3.4));
+  // 2. Fallback shrub sprays (hidden once real CC0 Poly Haven shrub_02 LODs load)
+  const fallbackFoliage = new THREE.Group();
+  const sprayGeo = createShrubSprayGeometry(0.95, 0.64);
+  const sprayCount = Math.max(6, Math.floor(w * 2.5));
   const sprayInst = new THREE.InstancedMesh(sprayGeo, shrubLeafMat, sprayCount);
-  sprayInst.castShadow = true;
   sprayInst.receiveShadow = true;
   const dummy = new THREE.Object3D();
-
   for (let i = 0; i < sprayCount; i++) {
     const u = (i + 0.5) / sprayCount;
-    const px = -w * 0.36 + u * w * 0.72 + (rng() - 0.5) * 0.24;
-    const pz = (rng() - 0.5) * (d * 0.42);
-    const sc = 0.72 + rng() * 0.44;
+    const px = -w * 0.34 + u * w * 0.68 + (rng() - 0.5) * 0.2;
+    const pz = (rng() - 0.5) * (d * 0.36);
+    const sc = 0.65 + rng() * 0.32;
     dummy.position.set(px, 0.56, pz);
-    dummy.rotation.set((rng() - 0.5) * 0.24, rng() * Math.PI * 2, (rng() - 0.5) * 0.24);
-    dummy.scale.set(sc * (0.9 + rng() * 0.25), sc * (0.78 + rng() * 0.28), sc);
+    dummy.rotation.set((rng() - 0.5) * 0.2, rng() * Math.PI * 2, (rng() - 0.5) * 0.2);
+    dummy.scale.set(sc, sc * 0.78, sc);
     dummy.updateMatrix();
     sprayInst.setMatrixAt(i, dummy.matrix);
   }
   sprayInst.instanceMatrix.needsUpdate = true;
-  g.add(sprayInst);
+  fallbackFoliage.add(sprayInst);
+  g.add(fallbackFoliage);
 
-  // 3. Arching ornamental grass blades framing edges
-  const tuftGeo = createGrassTuftGeometry();
-  const tuftCount = Math.max(10, Math.floor(w * 4.5));
-  const tuftMat = new THREE.MeshStandardMaterial({
-    vertexColors: true,
-    roughness: 0.86,
-    metalness: 0.0,
-    side: THREE.DoubleSide,
-  });
-  const tuftInst = new THREE.InstancedMesh(tuftGeo, tuftMat, tuftCount);
-  tuftInst.userData.localPlanterMat = true;
-  tuftInst.receiveShadow = true;
-  for (let i = 0; i < tuftCount; i++) {
-    const edgeSide = i % 2 === 0 ? 1 : -1;
-    const px = (rng() - 0.5) * (w - 0.52);
-    const pz = edgeSide * (d * 0.2 + rng() * 0.14);
-    const sc = 1.05 + rng() * 0.7;
-    dummy.position.set(px, 0.59, pz);
-    dummy.rotation.set(0, rng() * Math.PI * 2, 0);
-    dummy.scale.set(sc * 1.15, sc * 1.45, sc * 1.15);
-    dummy.updateMatrix();
-    tuftInst.setMatrixAt(i, dummy.matrix);
-  }
-  tuftInst.instanceMatrix.needsUpdate = true;
-  g.add(tuftInst);
+  // 3. Flowers: keep crisp vibrant lavender spikes; gold planter swaps to real flower_gazania!
+  let fallbackGoldFlowers: THREE.Group | null = null;
+  if (isLavender) {
+    const blossomGeo = createBlossomGeometry('spike', 0.084);
+    const flowerMat = mats.flowerLavender.clone();
+    flowerMat.color.setHex(0xffffff);
+    flowerMat.roughness = 0.72;
+    flowerMat.side = THREE.DoubleSide;
+    const stemGeo = new THREE.CylinderGeometry(0.01, 0.013, 0.36, 4);
+    const stemMat = new THREE.MeshStandardMaterial({ color: 0x4b7030, roughness: 0.9 });
 
-  // 4. Natural volumetric flowers rising cleanly above foliage (marigold rosettes / lavender spikes)
-  const blossomGeo = createBlossomGeometry(
-    isLavender ? 'spike' : 'rosette',
-    isLavender ? 0.082 : 0.115,
-  );
-  const flowerMat = isLavender
-    ? mats.flowerLavender.clone()
-    : mats.flowerGold.clone();
-  flowerMat.color.setHex(0xffffff);
-  flowerMat.roughness = 0.72;
-  flowerMat.side = THREE.DoubleSide;
-  const stemGeo = new THREE.CylinderGeometry(0.01, 0.013, 0.36, 4);
-  const stemMat = new THREE.MeshStandardMaterial({ color: 0x4b7030, roughness: 0.9 });
+    const clusterCount = 4;
+    const bloomsPerCluster = 7;
+    const totalBlooms = clusterCount * bloomsPerCluster;
+    const bloomInst = new THREE.InstancedMesh(blossomGeo, flowerMat, totalBlooms);
+    bloomInst.userData.localPlanterMat = true;
+    const stemInst = new THREE.InstancedMesh(stemGeo, stemMat, totalBlooms);
+    stemInst.userData.localPlanterMat = true;
+    const tmpColor = new THREE.Color();
 
-  const clusterCount = 4;
-  const bloomsPerCluster = isLavender ? 7 : 6;
-  const totalBlooms = clusterCount * bloomsPerCluster;
-  const bloomInst = new THREE.InstancedMesh(blossomGeo, flowerMat, totalBlooms);
-  bloomInst.userData.localPlanterMat = true;
-  const stemInst = new THREE.InstancedMesh(stemGeo, stemMat, totalBlooms);
-  stemInst.userData.localPlanterMat = true;
-  const tmpColor = new THREE.Color();
+    let bIdx = 0;
+    for (let c = 0; c < clusterCount; c++) {
+      const cx = -w * 0.36 + (c / Math.max(1, clusterCount - 1)) * w * 0.72 + (rng() - 0.5) * 0.16;
+      const cz = (rng() - 0.5) * (d * 0.32);
+      for (let k = 0; k < bloomsPerCluster; k++) {
+        const ang = rng() * Math.PI * 2;
+        const rad = rng() * 0.26;
+        const bx = cx + Math.cos(ang) * rad;
+        const bz = cz + Math.sin(ang) * rad;
+        const stemH = 0.36 + rng() * 0.22;
+        const bloomY = 0.62 + stemH;
 
-  let bIdx = 0;
-  for (let c = 0; c < clusterCount; c++) {
-    const cx = -w * 0.36 + (c / Math.max(1, clusterCount - 1)) * w * 0.72 + (rng() - 0.5) * 0.16;
-    const cz = (rng() - 0.5) * (d * 0.34);
-    for (let k = 0; k < bloomsPerCluster; k++) {
-      const ang = rng() * Math.PI * 2;
-      const rad = rng() * 0.28;
-      const bx = cx + Math.cos(ang) * rad;
-      const bz = cz + Math.sin(ang) * rad;
-      const stemH = isLavender ? 0.34 + rng() * 0.2 : 0.44 + rng() * 0.24;
-      const bloomY = 0.62 + stemH;
+        const tiltX = (rng() - 0.5) * 0.28;
+        const tiltZ = (rng() - 0.5) * 0.28;
+        dummy.position.set(bx, 0.61 + stemH * 0.5, bz);
+        dummy.rotation.set(tiltX * 0.45, ang, tiltZ * 0.45);
+        dummy.scale.set(1, stemH / 0.36, 1);
+        dummy.updateMatrix();
+        stemInst.setMatrixAt(bIdx, dummy.matrix);
 
-      const tiltX = (rng() - 0.5) * (isLavender ? 0.3 : 0.52);
-      const tiltZ = (rng() - 0.5) * (isLavender ? 0.3 : 0.52);
-      dummy.position.set(bx, 0.61 + stemH * 0.5, bz);
-      dummy.rotation.set(tiltX * 0.45, ang, tiltZ * 0.45);
-      dummy.scale.set(1, stemH / 0.36, 1);
-      dummy.updateMatrix();
-      stemInst.setMatrixAt(bIdx, dummy.matrix);
+        dummy.position.set(bx, bloomY, bz);
+        dummy.rotation.set(tiltX, rng() * Math.PI * 2, tiltZ);
+        const bScale = 0.96 + rng() * 0.42;
+        dummy.scale.set(bScale, bScale, bScale);
+        dummy.updateMatrix();
+        bloomInst.setMatrixAt(bIdx, dummy.matrix);
 
-      dummy.position.set(bx, bloomY, bz);
-      dummy.rotation.set(tiltX, rng() * Math.PI * 2, tiltZ);
-      const bScale = 0.92 + rng() * 0.42;
-      dummy.scale.set(bScale, bScale, bScale);
-      dummy.updateMatrix();
-      bloomInst.setMatrixAt(bIdx, dummy.matrix);
-
-      // Rich vibrant marigold & lavender hues
-      if (isLavender) {
-        tmpColor.setHSL(0.73 + (rng() - 0.5) * 0.04, 0.68 + rng() * 0.16, 0.56 + rng() * 0.14);
-      } else {
-        tmpColor.setHSL(0.095 + (rng() - 0.5) * 0.035, 0.95, 0.55 + rng() * 0.12);
+        tmpColor.setHSL(0.73 + (rng() - 0.5) * 0.04, 0.72 + rng() * 0.16, 0.55 + rng() * 0.12);
+        bloomInst.setColorAt(bIdx, tmpColor);
+        bIdx++;
       }
-      bloomInst.setColorAt(bIdx, tmpColor);
-      bIdx++;
     }
+    stemInst.instanceMatrix.needsUpdate = true;
+    bloomInst.instanceMatrix.needsUpdate = true;
+    if (bloomInst.instanceColor) bloomInst.instanceColor.needsUpdate = true;
+    g.add(stemInst);
+    g.add(bloomInst);
+  } else {
+    // Small fallback orange blooms until real flower_gazania loads
+    fallbackGoldFlowers = new THREE.Group();
+    const rosetteGeo = createBlossomGeometry('rosette', 0.1);
+    const goldMat = new THREE.MeshStandardMaterial({
+      color: 0xf48c24,
+      roughness: 0.72,
+      side: THREE.DoubleSide,
+    });
+    const inst = new THREE.InstancedMesh(rosetteGeo, goldMat, 14);
+    inst.userData.localPlanterMat = true;
+    for (let i = 0; i < 14; i++) {
+      dummy.position.set((rng() - 0.5) * (w - 0.8), 0.78 + rng() * 0.18, (rng() - 0.5) * (d - 0.55));
+      dummy.rotation.set((rng() - 0.5) * 0.4, rng() * Math.PI * 2, (rng() - 0.5) * 0.4);
+      dummy.scale.setScalar(0.9 + rng() * 0.35);
+      dummy.updateMatrix();
+      inst.setMatrixAt(i, dummy.matrix);
+    }
+    inst.instanceMatrix.needsUpdate = true;
+    fallbackGoldFlowers.add(inst);
+    g.add(fallbackGoldFlowers);
   }
-  stemInst.instanceMatrix.needsUpdate = true;
-  bloomInst.instanceMatrix.needsUpdate = true;
-  if (bloomInst.instanceColor) bloomInst.instanceColor.needsUpdate = true;
-  g.add(stemInst);
-  g.add(bloomInst);
 
-  return g;
+  return {
+    group: g,
+    upgradeHandle: {
+      group: g,
+      width: w,
+      depth: d,
+      flower,
+      seed,
+      fallbackFoliage,
+      fallbackGoldFlowers,
+    },
+  };
 }
 
 export interface LawnPatchSpec {
@@ -407,13 +428,18 @@ export interface LawnPatchSpec {
 
 export interface LawnLandscapingResult {
   lawnMaterials: Array<{ mat: THREE.MeshStandardMaterial; repeatX: number; repeatY: number }>;
+  shrubSlots: NatureSlot[];
+  flowerSlots: NatureSlot[];
+  grassEdgeSlots: NatureSlot[];
+  fallbackGroup: THREE.Group;
   disposables: Array<{ dispose: () => void }>;
 }
 
 /**
- * Builds sculpted stone-curbed Civic Plaza lawns with per-patch UV-scaled grass PBR
- * materials, dark mulch edging, single-draw-call grass blade tufts, real alpha-cutout
- * border shrubs, and subtle wildflower accents. Keeps Cafe Verde patio tables & pergolas clear.
+ * Builds sculpted stone-curbed Civic Plaza lawns with crisp lush `Grass005` PBR
+ * tiling (NO spiky procedural grass teeth across the center lawn!). Real CC0
+ * `shrub_02`, `flower_gazania`, and soft border `grass_bermuda_01` tufts mount
+ * into the returned slots with baked 2D photo impostor LODs once assets load.
  */
 export function buildRealisticLawns(
   patches: readonly LawnPatchSpec[],
@@ -425,14 +451,14 @@ export function buildRealisticLawns(
 ): LawnLandscapingResult {
   const lawnMaterials: Array<{ mat: THREE.MeshStandardMaterial; repeatX: number; repeatY: number }> = [];
   const disposables: Array<{ dispose: () => void }> = [];
+  const shrubSlots: NatureSlot[] = [];
+  const flowerSlots: NatureSlot[] = [];
+  const grassEdgeSlots: NatureSlot[] = [];
+  const fallbackMatrices: THREE.Matrix4[] = [];
+  const fallbackGroup = new THREE.Group();
   const rng = mulberry32(20261227);
-
-  const tuftMatrices: THREE.Matrix4[] = [];
-  const shrubMatrices: THREE.Matrix4[] = [];
-  const flowerMatrices: THREE.Matrix4[] = [];
-  const flowerColors: THREE.Color[] = [];
-
   const dummy = new THREE.Object3D();
+
   const isExcluded = (px: number, pz: number, extraPad = 0): boolean => {
     for (let i = 0; i < exclusionSpots.length; i++) {
       const e = exclusionSpots[i];
@@ -446,7 +472,7 @@ export function buildRealisticLawns(
   for (const p of patches) {
     const chunk = getChunk(p.x, p.z);
 
-    // Sculpted granite curb border framing each lawn bed (recessed inner soil seam)
+    // Sculpted granite curb border framing each lawn bed
     const curbFrame = new THREE.Mesh(
       new THREE.BoxGeometry(p.w + 0.9, 0.34, p.d + 0.9),
       mats.granite,
@@ -465,145 +491,262 @@ export function buildRealisticLawns(
     soilTrim.receiveShadow = true;
     chunk.add(soilTrim);
 
-    // Per-lawn grass material with crisp ~2.8m physical tile repeat & lush sunlit turf tone
-    const lMat = mats.grass.clone();
-    const repeatX = Math.max(3, Math.round(p.w / 2.8));
-    const repeatY = Math.max(3, Math.round(p.d / 2.8));
-    lMat.color.setHex(0xb8d486);
-    lMat.roughness = 0.95;
-    lMat.envMapIntensity = 0.22;
+    // Per-lawn grass material with crisp manicured park turf map (survives mipmapping at any angle!)
+    const lTex = createManicuredLawnTexture(2026 + Math.round(p.x * 13 + p.z * 7));
+    const lMat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      map: lTex,
+      roughness: 0.94,
+      metalness: 0.0,
+      envMapIntensity: 0.22,
+    });
+    const repeatX = Math.max(2, Math.round(p.w / 6.0));
+    const repeatY = Math.max(2, Math.round(p.d / 6.0));
+    lTex.repeat.set(repeatX, repeatY);
     lawnMaterials.push({ mat: lMat, repeatX, repeatY });
-    disposables.push(lMat);
+    disposables.push(lMat, lTex);
 
     const lawn = new THREE.Mesh(new THREE.BoxGeometry(p.w - 0.18, 0.1, p.d - 0.18), lMat);
     lawn.position.set(p.x, swH + 0.33, p.z);
     lawn.receiveShadow = true;
     chunk.add(lawn);
 
-    const lawnTopY = swH + 0.375;
+    const lawnTopY = swH + 0.38;
 
-    // Dense velvety manicured grass tufts organically carpeting every lawn bed
-    const tuftDensity = Math.floor((p.w * p.d) / 0.82);
-    for (let i = 0; i < tuftDensity; i++) {
-      const tx = p.x + (rng() - 0.5) * (p.w - 0.65);
-      const tz = p.z + (rng() - 0.5) * (p.d - 0.65);
-      if (isExcluded(tx, tz, 0.12)) continue;
-      const sc = 0.85 + rng() * 0.58;
-      dummy.position.set(tx, lawnTopY - 0.015, tz);
-      dummy.rotation.set(0, rng() * Math.PI * 2, 0);
-      dummy.scale.set(sc * (1.1 + rng() * 0.45), sc * (0.62 + rng() * 0.36), sc * (1.1 + rng() * 0.45));
-      dummy.updateMatrix();
-      tuftMatrices.push(dummy.matrix.clone());
-    }
-
-    // Lush ornamental border shrubs framing lawn corners & inner walkway edges
+    // Curated corner & border shrubs (real shrub_02 3D near, 2D photo impostor far)
     const cornerOffsets: Array<[number, number]> = [
       [-p.w * 0.4, -p.d * 0.36],
       [p.w * 0.4, -p.d * 0.36],
       [-p.w * 0.4, p.d * 0.36],
       [p.w * 0.4, p.d * 0.36],
-      [-p.w * 0.41, -p.d * 0.12],
-      [-p.w * 0.41, p.d * 0.14],
-      [-p.w * 0.18, p.d * 0.38],
-      [p.w * 0.16, p.d * 0.38],
+      [-p.w * 0.41, 0.0],
       [0, -p.d * 0.38],
+      [-p.w * 0.16, p.d * 0.38],
     ];
-    for (const [ox, oz] of cornerOffsets) {
-      const sx = p.x + ox + (rng() - 0.5) * 0.9;
-      const sz = p.z + oz + (rng() - 0.5) * 0.7;
+    for (let ci = 0; ci < cornerOffsets.length; ci++) {
+      const [ox, oz] = cornerOffsets[ci];
+      const sx = p.x + ox + (rng() - 0.5) * 0.65;
+      const sz = p.z + oz + (rng() - 0.5) * 0.55;
       if (isExcluded(sx, sz, 1.35)) continue;
-      // Add 2–3 layered spray clusters per shrub mound for natural irregular silhouettes
-      const subCount = 2 + (rng() > 0.45 ? 1 : 0);
-      for (let s = 0; s < subCount; s++) {
-        const lx = sx + (rng() - 0.5) * 0.7;
-        const lz = sz + (rng() - 0.5) * 0.6;
-        if (isExcluded(lx, lz, 1.0)) continue;
-        const sc = 0.72 + rng() * 0.42;
-        dummy.position.set(lx, lawnTopY - 0.04, lz);
-        dummy.rotation.set((rng() - 0.5) * 0.14, rng() * Math.PI * 2, (rng() - 0.5) * 0.14);
-        dummy.scale.set(sc * (1.05 + rng() * 0.25), sc * (0.72 + rng() * 0.24), sc * (1.05 + rng() * 0.25));
+
+      const sScale = 0.72 + rng() * 0.32;
+      shrubSlots.push({
+        x: sx,
+        y: lawnTopY - 0.08,
+        z: sz,
+        rotY: rng() * Math.PI * 2,
+        scale: sScale,
+        variant: ci % 2,
+      });
+
+      // Grounded dark soil mulch pad directly under each shrub mound so nothing ever floats
+      const mulchPad = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.68 * sScale, 0.78 * sScale, 0.05, 10),
+        mats.dirtSoil,
+      );
+      mulchPad.position.set(sx, lawnTopY + 0.005, sz);
+      mulchPad.receiveShadow = true;
+      chunk.add(mulchPad);
+
+      // Pair of overlapping lowered oak foliage sprays forming a full ground-hugging bush core
+      for (let sub = 0; sub < 2; sub++) {
+        const ang = rng() * Math.PI * 2;
+        const off = sub === 0 ? 0 : 0.28;
+        dummy.position.set(sx + Math.cos(ang) * off, lawnTopY - 0.16, sz + Math.sin(ang) * off);
+        dummy.rotation.set(0, rng() * Math.PI * 2, 0);
+        dummy.scale.set(sScale * (1.18 - sub * 0.14), sScale * (0.92 - sub * 0.1), sScale * (1.18 - sub * 0.14));
         dummy.updateMatrix();
-        shrubMatrices.push(dummy.matrix.clone());
+        fallbackMatrices.push(dummy.matrix.clone());
       }
 
-      // Subtle wildflower accents nestled right beside the shrub edges
-      const wfCount = 3 + Math.floor(rng() * 3);
-      for (let f = 0; f < wfCount; f++) {
+      // Soft real Bermuda grass clumps nestled around each shrub collar (NOT spiky teeth in open lawn!)
+      const gCount = 4 + Math.floor(rng() * 3);
+      for (let k = 0; k < gCount; k++) {
+        const ang = (k / gCount) * Math.PI * 2 + (rng() - 0.5) * 0.5;
+        const dist = 0.55 + rng() * 0.55;
+        const gx = sx + Math.cos(ang) * dist;
+        const gz = sz + Math.sin(ang) * dist;
+        if (Math.abs(gx - p.x) > p.w * 0.46 || Math.abs(gz - p.z) > p.d * 0.46) continue;
+        if (isExcluded(gx, gz, 0.55)) continue;
+        grassEdgeSlots.push({
+          x: gx,
+          y: lawnTopY - 0.015,
+          z: gz,
+          rotY: rng() * Math.PI * 2,
+          scale: 0.9 + rng() * 0.45,
+          variant: Math.floor(rng() * 6),
+        });
+      }
+
+      // Vibrant real orange-gold flower_gazania clusters framing shrub edges
+      const fCount = 2 + (rng() > 0.45 ? 1 : 0);
+      for (let f = 0; f < fCount; f++) {
         const ang = rng() * Math.PI * 2;
-        const dist = 0.55 + rng() * 0.75;
+        const dist = 0.72 + rng() * 0.65;
         const fx = sx + Math.cos(ang) * dist;
         const fz = sz + Math.sin(ang) * dist;
-        if (Math.abs(fx - p.x) > p.w * 0.46 || Math.abs(fz - p.z) > p.d * 0.46) continue;
-        if (isExcluded(fx, fz, 0.75)) continue;
-        const sc = 0.8 + rng() * 0.55;
-        dummy.position.set(fx, lawnTopY + 0.08 + rng() * 0.09, fz);
-        dummy.rotation.set((rng() - 0.5) * 0.45, rng() * Math.PI * 2, (rng() - 0.5) * 0.45);
-        dummy.scale.setScalar(sc);
-        dummy.updateMatrix();
-        flowerMatrices.push(dummy.matrix.clone());
+        if (Math.abs(fx - p.x) > p.w * 0.45 || Math.abs(fz - p.z) > p.d * 0.45) continue;
+        if (isExcluded(fx, fz, 0.7)) continue;
+        flowerSlots.push({
+          x: fx,
+          y: lawnTopY - 0.01,
+          z: fz,
+          rotY: rng() * Math.PI * 2,
+          scale: 0.85 + rng() * 0.35,
+          variant: f % 2,
+        });
+      }
+    }
 
-        const c = new THREE.Color();
-        const pick = rng();
-        if (pick < 0.42) c.setHex(0xf2e8cf); // soft warm white daisies
-        else if (pick < 0.75) c.setHex(0xe8b946); // marigold gold
-        else c.setHex(0x9d86c9); // soft lavender
-        flowerColors.push(c);
+    // Soft real Bermuda grass border tufts tucked right along the inner stone curb rim
+    const perimStep = 2.1;
+    for (let lx = -p.w * 0.44; lx <= p.w * 0.44; lx += perimStep) {
+      for (const side of [-1, 1]) {
+        const gx = p.x + lx + (rng() - 0.5) * 0.38;
+        const gz = p.z + side * (p.d * 0.44) + (rng() - 0.5) * 0.14;
+        if (isExcluded(gx, gz, 0.55)) continue;
+        grassEdgeSlots.push({
+          x: gx,
+          y: lawnTopY - 0.015,
+          z: gz,
+          rotY: rng() * Math.PI * 2,
+          scale: 0.8 + rng() * 0.4,
+          variant: Math.floor(rng() * 6),
+        });
       }
     }
   }
 
-  // Batched grass blades (1 single draw call for all 4 lawns!)
-  if (tuftMatrices.length > 0) {
-    const tuftGeo = createGrassTuftGeometry();
-    const tuftMat = new THREE.MeshStandardMaterial({
-      vertexColors: true,
-      roughness: 0.88,
-      metalness: 0.0,
-      side: THREE.DoubleSide,
-    });
-    const tuftInst = new THREE.InstancedMesh(tuftGeo, tuftMat, tuftMatrices.length);
-    tuftInst.receiveShadow = true;
-    for (let i = 0; i < tuftMatrices.length; i++) {
-      tuftInst.setMatrixAt(i, tuftMatrices[i]);
-    }
-    tuftInst.instanceMatrix.needsUpdate = true;
-    getChunk(0, 0).add(tuftInst);
-    disposables.push(tuftGeo, tuftMat);
-  }
-
-  // Batched real-texture shrubs (1 single draw call for all 4 lawns!)
-  if (shrubMatrices.length > 0) {
-    const shrubGeo = createShrubSprayGeometry(1.15, 0.82);
-    const shrubInst = new THREE.InstancedMesh(shrubGeo, shrubLeafMat, shrubMatrices.length);
-    shrubInst.castShadow = true;
+  // Fallback / dense base oak leaf mounds seated low into mulch pads
+  if (fallbackMatrices.length > 0) {
+    const shrubGeo = createShrubSprayGeometry(1.18, 0.82);
+    const shrubInst = new THREE.InstancedMesh(shrubGeo, shrubLeafMat, fallbackMatrices.length);
     shrubInst.receiveShadow = true;
-    for (let i = 0; i < shrubMatrices.length; i++) {
-      shrubInst.setMatrixAt(i, shrubMatrices[i]);
+    for (let i = 0; i < fallbackMatrices.length; i++) {
+      shrubInst.setMatrixAt(i, fallbackMatrices[i]);
     }
     shrubInst.instanceMatrix.needsUpdate = true;
-    getChunk(0, 0).add(shrubInst);
+    fallbackGroup.add(shrubInst);
+    getChunk(0, 0).add(fallbackGroup);
     disposables.push(shrubGeo);
   }
 
-  // Batched wildflowers (1 single draw call for all 4 lawns!)
-  if (flowerMatrices.length > 0) {
-    const wfGeo = createBlossomGeometry('rosette', 0.082);
-    const wfMat = new THREE.MeshStandardMaterial({
-      color: 0xffffff,
-      roughness: 0.78,
-      metalness: 0.0,
-      side: THREE.DoubleSide,
-    });
-    const wfInst = new THREE.InstancedMesh(wfGeo, wfMat, flowerMatrices.length);
-    for (let i = 0; i < flowerMatrices.length; i++) {
-      wfInst.setMatrixAt(i, flowerMatrices[i]);
-      wfInst.setColorAt(i, flowerColors[i]);
+  return { lawnMaterials, shrubSlots, flowerSlots, grassEdgeSlots, fallbackGroup, disposables };
+}
+
+/**
+ * Populates lawns & planters with real CC0 Poly Haven 3D models up close and
+ * offscreen-baked 2D photo impostor billboards at distance (`>= 24–30m`),
+ * keeping vertex counts low while delivering crisp photorealistic greenery.
+ */
+export function mountRealNatureAssets(
+  renderer: THREE.WebGLRenderer,
+  naturePack: NatureAssetPack,
+  lawnRes: LawnLandscapingResult,
+  planters: PlanterUpgradeHandle[],
+  getChunk: (x: number, z: number) => THREE.Group,
+): () => void {
+  const impostors: ImpostorAsset[] = [];
+  const mounted: THREE.Object3D[] = [];
+
+  // 1. Bake crisp 2D photo impostors once per loaded variant
+  const shrubImpostors: ImpostorAsset[] = naturePack.shrubs.map((tpl) =>
+    bakeObjectImpostor(renderer, tpl, { size: 256, alphaTest: 0.34, viewElevation: 0.16, lightingBoost: 1.08 }),
+  );
+  const flowerImpostors: ImpostorAsset[] = naturePack.flowers.map((tpl) =>
+    bakeObjectImpostor(renderer, tpl, { size: 256, alphaTest: 0.3, viewElevation: 0.22, lightingBoost: 1.05 }),
+  );
+  impostors.push(...shrubImpostors, ...flowerImpostors);
+
+  // 2. Populate civic lawn border shrubs: keep lush real-photo oak spray mounds visible as full dense body,
+  //    plus layer upright Poly Haven `shrub_02` (3D < 30m, baked 2D photo impostor >= 30m) for rich organic detail!
+  if (naturePack.shrubs.length > 0) {
+    lawnRes.fallbackGroup.visible = true;
+    for (const slot of lawnRes.shrubSlots) {
+      const vi = slot.variant % naturePack.shrubs.length;
+      const high = naturePack.shrubs[vi].clone(true);
+      const lod = createNear3DFar2DLod(high, shrubImpostors[vi], 30, { cullDist: 145 });
+      lod.position.set(slot.x, slot.y, slot.z);
+      lod.rotation.y = slot.rotY;
+      lod.scale.setScalar(slot.scale * 1.05);
+      getChunk(slot.x, slot.z).add(lod);
+      mounted.push(lod);
     }
-    wfInst.instanceMatrix.needsUpdate = true;
-    if (wfInst.instanceColor) wfInst.instanceColor.needsUpdate = true;
-    getChunk(0, 0).add(wfInst);
-    disposables.push(wfGeo, wfMat);
   }
 
-  return { lawnMaterials, disposables };
+  // 3. Populate lawn flower_gazania accents (3D < 26m, 4-tri 2D photo impostor >= 26m)
+  if (naturePack.flowers.length > 0) {
+    for (const slot of lawnRes.flowerSlots) {
+      const vi = slot.variant % naturePack.flowers.length;
+      const high = naturePack.flowers[vi].clone(true);
+      const lod = createNear3DFar2DLod(high, flowerImpostors[vi], 26, { cullDist: 115 });
+      lod.position.set(slot.x, slot.y, slot.z);
+      lod.rotation.y = slot.rotY;
+      lod.scale.setScalar(slot.scale * 1.15);
+      getChunk(slot.x, slot.z).add(lod);
+      mounted.push(lod);
+    }
+  }
+
+  // 4. Populate soft Bermuda grass edge tufts (3D < 24m, hidden >= 24m — zero far cost!)
+  if (naturePack.grassClumps.length > 0) {
+    for (const slot of lawnRes.grassEdgeSlots) {
+      const vi = slot.variant % naturePack.grassClumps.length;
+      const lod = new THREE.LOD();
+      const high = naturePack.grassClumps[vi].clone(true);
+      lod.addLevel(high, 0);
+      lod.addLevel(new THREE.Object3D(), 24);
+      lod.position.set(slot.x, slot.y, slot.z);
+      lod.rotation.y = slot.rotY;
+      lod.scale.setScalar(slot.scale * 1.1);
+      getChunk(slot.x, slot.z).add(lod);
+      mounted.push(lod);
+    }
+  }
+
+  // 5. Upgrade sculpted granite planters (keep lush green leaf-spray body + vivid lavender spikes + rich orange gazanias!)
+  for (const pl of planters) {
+    const rng = mulberry32(pl.seed + 77);
+    if (naturePack.shrubs.length > 0) {
+      pl.fallbackFoliage.visible = true;
+      for (let i = 0; i < 2; i++) {
+        const vi = (i + (pl.seed % naturePack.shrubs.length)) % naturePack.shrubs.length;
+        const high = naturePack.shrubs[vi].clone(true);
+        const lod = createNear3DFar2DLod(high, shrubImpostors[vi], 28, { cullDist: 130 });
+        const px = -pl.width * 0.24 + i * pl.width * 0.48 + (rng() - 0.5) * 0.14;
+        const pz = (rng() - 0.5) * 0.16;
+        lod.position.set(px, 0.58, pz);
+        lod.rotation.y = rng() * Math.PI * 2;
+        lod.scale.set(0.68, pl.flower === 'lavender' ? 0.52 : 0.62, 0.62);
+        pl.group.add(lod);
+        mounted.push(lod);
+      }
+    }
+
+    if (pl.flower === 'gold' && naturePack.flowers.length > 0) {
+      if (pl.fallbackGoldFlowers) pl.fallbackGoldFlowers.visible = false;
+      const fCount = 7;
+      for (let i = 0; i < fCount; i++) {
+        const vi = i % naturePack.flowers.length;
+        const high = naturePack.flowers[vi].clone(true);
+        const lod = createNear3DFar2DLod(high, flowerImpostors[vi], 26, { cullDist: 115 });
+        const px = -pl.width * 0.39 + (i / (fCount - 1)) * pl.width * 0.78 + (rng() - 0.5) * 0.1;
+        const pz = (rng() - 0.5) * (pl.depth * 0.34);
+        lod.position.set(px, 0.62, pz);
+        lod.rotation.y = rng() * Math.PI * 2;
+        lod.scale.setScalar(1.0 + rng() * 0.22);
+        pl.group.add(lod);
+        mounted.push(lod);
+      }
+    }
+  }
+
+  return () => {
+    for (const obj of mounted) {
+      obj.parent?.remove(obj);
+    }
+    for (const imp of impostors) {
+      imp.dispose();
+    }
+  };
 }

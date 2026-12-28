@@ -296,23 +296,30 @@ export async function applyRealPbrTextures(
       mats.woodDark.color.setHex(0x7c5a40);
     })(),
 
-    // Park grass ground (global terrain scale; civic lawn beds clone with per-bed physical repeats)
+    // Park grass ground (ambientCG Grass005 lush green PBR; civic lawn beds clone with per-bed physical repeats)
     (async () => {
-      const [diff, nor, rough] = await Promise.all([
+      const [diff, nor, rough, ao] = await Promise.all([
         loadTex('grass_ground/diff.jpg', true, 96, 96),
         loadTex('grass_ground/nor.jpg', false, 96, 96),
         loadTex('grass_ground/rough.jpg', false, 96, 96),
+        loadTex('grass_ground/ao.jpg', false, 96, 96),
       ]);
       if (diff) mats.grass.map = diff;
       if (nor) {
         mats.grass.normalMap = nor;
-        mats.grass.normalScale.set(0.9, 0.9);
+        mats.grass.normalScale.set(1.0, 1.0);
       }
       if (rough) {
         mats.grass.roughnessMap = rough;
-        mats.grass.roughness = 0.96;
+        mats.grass.roughness = 0.94;
       }
-      mats.grass.color.setHex(0xc4d4a2);
+      if (ao) {
+        ao.channel = 0;
+        mats.grass.aoMap = ao;
+        mats.grass.aoMapIntensity = 0.58;
+      }
+      // Keep tint near-neutral white so Grass005 displays its true crisp lush green
+      mats.grass.color.setHex(0xf2f7ea);
       mats.grass.needsUpdate = true;
     })(),
   ];
@@ -420,6 +427,246 @@ export async function loadExternalPropModels(
           }
         });
       });
+    },
+  };
+}
+
+export interface NatureAssetPack {
+  /** Compact green Bermuda grass blade clumps (excludes dead variants), centered bottom at y=0 */
+  grassClumps: THREE.Group[];
+  /** Compact real CC0 Poly Haven shrub_02 variants (`shrub_02_b`, `shrub_02_d`), centered bottom at y=0 */
+  shrubs: THREE.Group[];
+  /** Vibrant blooming orange-gold flower_gazania variants (`d`, `e`), centered bottom at y=0 */
+  flowers: THREE.Group[];
+  dispose: () => void;
+}
+
+/**
+ * Extracts a single named child node from a multi-variant Poly Haven glTF scene,
+ * PRESERVES its native upright quaternion orientation, scales it to a clean real-world
+ * `targetHeight`, centers its bottom flush at (0,0,0), and strips dark ARM occlusion
+ * bleed so sunlit foliage stays crisp lush green instead of turning black.
+ */
+function extractNatureNode(
+  scene: THREE.Group,
+  nodeName: string,
+  opts: {
+    castShadow: boolean;
+    alphaTest?: number;
+    colorBoost?: number;
+    emissiveLift?: number;
+    emissiveIntensity?: number;
+    roughness?: number;
+    targetHeight: number;
+    maxAnisotropy: number;
+  },
+): THREE.Group | null {
+  let found: THREE.Object3D | null = null;
+  scene.traverse((o) => {
+    if (!found && o.name === nodeName) found = o;
+  });
+  if (!found) return null;
+
+  const cloned = (found as THREE.Object3D).clone(true);
+  // Keep original node quaternion/scale proportions — only reset world offset position!
+  cloned.position.set(0, 0, 0);
+
+  cloned.traverse((obj) => {
+    if (!(obj instanceof THREE.Mesh)) return;
+    obj.castShadow = opts.castShadow;
+    obj.receiveShadow = true;
+    const mat = obj.material;
+    if (mat instanceof THREE.MeshStandardMaterial) {
+      const m = mat.clone();
+      m.side = THREE.DoubleSide;
+      if (m.map) {
+        m.map.colorSpace = THREE.SRGBColorSpace;
+        m.map.anisotropy = Math.max(1, opts.maxAnisotropy);
+      }
+      if (m.normalMap) {
+        m.normalMap.anisotropy = Math.max(1, opts.maxAnisotropy);
+        m.normalScale.set(0.45, 0.45);
+      }
+      // Remove Poly Haven packed ARM roughness/metalness/ao maps on tiny foliage meshes
+      // because jpeg RGB compression + grazing angles turn leaves nearly black under ACES!
+      m.aoMap = null;
+      m.metalnessMap = null;
+      m.roughnessMap = null;
+      m.metalness = 0.0;
+      m.roughness = opts.roughness ?? 0.82;
+      if (opts.alphaTest !== undefined) {
+        m.alphaTest = opts.alphaTest;
+        m.transparent = false;
+        m.depthWrite = true;
+      }
+      if (opts.colorBoost !== undefined) {
+        m.color.setHex(opts.colorBoost);
+      }
+      if (opts.emissiveLift !== undefined) {
+        m.emissive.setHex(opts.emissiveLift);
+        m.emissiveIntensity = opts.emissiveIntensity ?? 0.16;
+      }
+      m.envMapIntensity = 0.52;
+      m.needsUpdate = true;
+      obj.material = m;
+    }
+  });
+
+  const wrap = new THREE.Group();
+  wrap.name = `nat_${nodeName}`;
+  wrap.add(cloned);
+  wrap.updateMatrixWorld(true);
+  const rawBox = new THREE.Box3().setFromObject(cloned);
+  if (!rawBox.isEmpty()) {
+    const size = new THREE.Vector3();
+    rawBox.getSize(size);
+    const scaleFactor = size.y > 1e-4 ? opts.targetHeight / size.y : 1;
+    cloned.scale.multiplyScalar(scaleFactor);
+    cloned.updateMatrixWorld(true);
+    const box = new THREE.Box3().setFromObject(cloned);
+    const center = new THREE.Vector3();
+    box.getCenter(center);
+    cloned.position.x -= center.x;
+    cloned.position.z -= center.z;
+    cloned.position.y -= box.min.y;
+  }
+  return wrap;
+}
+
+/**
+ * Loads real CC0 Poly Haven 1K nature models (`grass_bermuda_01`, `shrub_02`, `flower_gazania`)
+ * and extracts only clean green/blooming variants scaled to real-world heights for near-3D / far-2D LOD use.
+ */
+export async function loadNatureModels(
+  maxAnisotropy: number,
+  isSoftwareGl: boolean,
+): Promise<NatureAssetPack> {
+  const gltfLoader = new GLTFLoader();
+  const grassClumps: THREE.Group[] = [];
+  const shrubs: THREE.Group[] = [];
+  const flowers: THREE.Group[] = [];
+  const disposeGeos = new Set<THREE.BufferGeometry>();
+  const disposeMats = new Set<THREE.Material>();
+  const disposeTexs = new Set<THREE.Texture>();
+
+  const registerSceneAssets = (scene: THREE.Group) => {
+    scene.traverse((obj) => {
+      if (!(obj instanceof THREE.Mesh)) return;
+      disposeGeos.add(obj.geometry);
+      const list = Array.isArray(obj.material) ? obj.material : [obj.material];
+      for (const m of list) {
+        disposeMats.add(m);
+        if (m instanceof THREE.MeshStandardMaterial) {
+          for (const t of [m.map, m.normalMap, m.roughnessMap, m.metalnessMap, m.aoMap]) {
+            if (t) disposeTexs.add(t);
+          }
+        }
+      }
+    });
+  };
+
+  await Promise.all([
+    // 1. Soft green Bermuda grass tufts (skip dead variants; bright lush lawn green lift)
+    gltfLoader
+      .loadAsync(`${BASE}assets/models/grass_bermuda_01/grass_bermuda_01_1k.gltf`)
+      .then((gltf) => {
+        registerSceneAssets(gltf.scene);
+        const picks = [
+          'grass_bermuda_01_medium_a',
+          'grass_bermuda_01_medium_c',
+          'grass_bermuda_01_medium_e',
+          'grass_bermuda_01_medium_f',
+          'grass_bermuda_01_small_c',
+          'grass_bermuda_01_small_e',
+        ];
+        for (const name of picks) {
+          const grp = extractNatureNode(gltf.scene, name, {
+            castShadow: false,
+            colorBoost: 0xffffff,
+            emissiveLift: 0x3b601e,
+            emissiveIntensity: 0.34,
+            roughness: 0.85,
+            targetHeight: 0.28,
+            maxAnisotropy,
+          });
+          if (grp) {
+            grp.traverse((o) => {
+              if (o instanceof THREE.Mesh && o.material instanceof THREE.Material) {
+                disposeMats.add(o.material);
+              }
+            });
+            grassClumps.push(grp);
+          }
+        }
+      })
+      .catch(() => {}),
+
+    // 2. Upright botanical shrub_02 (real-world ~0.95m tall with sunlit green subsurface lift)
+    gltfLoader
+      .loadAsync(`${BASE}assets/models/shrub_02/shrub_02_1k.gltf`)
+      .then((gltf) => {
+        registerSceneAssets(gltf.scene);
+        for (const name of ['shrub_02_b', 'shrub_02_d']) {
+          const grp = extractNatureNode(gltf.scene, name, {
+            castShadow: !isSoftwareGl,
+            colorBoost: 0xf4ffe8,
+            emissiveLift: 0x365822,
+            emissiveIntensity: 0.22,
+            roughness: 0.82,
+            targetHeight: 0.92,
+            maxAnisotropy,
+          });
+          if (grp) {
+            grp.traverse((o) => {
+              if (o instanceof THREE.Mesh && o.material instanceof THREE.Material) {
+                disposeMats.add(o.material);
+              }
+            });
+            shrubs.push(grp);
+          }
+        }
+      })
+      .catch(() => {}),
+
+    // 3. Vibrant blooming orange-gold flower_gazania (d & e packed with real orange daisy petals!)
+    gltfLoader
+      .loadAsync(`${BASE}assets/models/flower_gazania/flower_gazania_1k.gltf`)
+      .then((gltf) => {
+        registerSceneAssets(gltf.scene);
+        for (const [name, h] of [
+          ['flower_gazania_d_LOD0', 0.42],
+          ['flower_gazania_e_LOD0', 0.46],
+        ] as const) {
+          const grp = extractNatureNode(gltf.scene, name, {
+            castShadow: false,
+            colorBoost: 0xffffff,
+            emissiveLift: 0x30220a,
+            emissiveIntensity: 0.14,
+            roughness: 0.68,
+            targetHeight: h,
+            maxAnisotropy,
+          });
+          if (grp) {
+            grp.traverse((o) => {
+              if (o instanceof THREE.Mesh && o.material instanceof THREE.Material) {
+                disposeMats.add(o.material);
+              }
+            });
+            flowers.push(grp);
+          }
+        }
+      })
+      .catch(() => {}),
+  ]);
+
+  return {
+    grassClumps,
+    shrubs,
+    flowers,
+    dispose: () => {
+      disposeGeos.forEach((g) => g.dispose());
+      disposeMats.forEach((m) => m.dispose());
+      disposeTexs.forEach((t) => t.dispose());
     },
   };
 }

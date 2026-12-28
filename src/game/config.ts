@@ -90,7 +90,7 @@ export const QUALITY_PROFILES: Record<ResolvedQuality, QualityProfile> = {
     shadows: true,
     shadowMapSize: 1024,
     shadowFrustum: 28,
-    chunkRadius: 2,
+    chunkRadius: 1,
     fogDensity: 0.0019,
     trafficCount: 14,
     pedestrianCount: 6,
