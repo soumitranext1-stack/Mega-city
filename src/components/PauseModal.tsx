@@ -22,6 +22,7 @@ interface PauseModalProps {
   onToggleMute: () => void;
   onToggleTouchControls: () => void;
   onResetPosition: () => void;
+  onGoAlpine: () => void;
   onResetProgress: () => void;
   onReturnTitle: () => void;
 }
@@ -50,6 +51,7 @@ export function PauseModal({
   onToggleMute,
   onToggleTouchControls,
   onResetPosition,
+  onGoAlpine,
   onResetProgress,
   onReturnTitle,
 }: PauseModalProps) {
@@ -185,7 +187,15 @@ export function PauseModal({
           >
             Resume City
           </button>
-          <div className="grid grid-cols-3 gap-2">
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              onClick={onGoAlpine}
+              className="py-2 text-xs font-medium text-[#93C5FD] bg-white/6 hover:bg-white/12 border border-[#60A5FA]/35 cursor-pointer transition-colors"
+              style={{ borderRadius: '4px' }}
+            >
+              Visit Alpine Lake
+            </button>
             <button
               type="button"
               onClick={onResetPosition}

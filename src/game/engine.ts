@@ -93,6 +93,12 @@ import {
   createWeatherParticleSystem,
   type WeatherParticleSystem,
 } from './world/weatherSystem';
+import { createAlpineZone, type AlpineZoneHandle } from './world/alpineZone';
+import {
+  createInfiniteChunkStreamer,
+  type InfiniteChunkStreamer,
+} from './world/infiniteChunks';
+import { ALPINE_CONFIG, sampleAlpineHeight } from './world/alpineMath';
 
 export interface HudSnapshot {
   phase: GamePhase;
@@ -122,6 +128,11 @@ export interface HudSnapshot {
   activeWeather: WeatherType;
   fps: number;
   effectiveFogDensity: number;
+  chunkX: number;
+  chunkZ: number;
+  streamedAlpineChunks: number;
+  distanceMeters: number;
+  inAlpineZone: boolean;
 }
 
 interface TimeOfDayPalette {
@@ -164,9 +175,9 @@ const TIME_PALETTES: Record<TimeOfDay, TimeOfDayPalette> = {
     sunColor: 0xffaa68,
     sunIntensity: 2.85,
     sunOffset: [42, 16, -92], // Low warm sun glowing visibly past Meridian Tower ahead!
-    hemiSky: 0x8cb8ff, // Strong cool blue sky light from above onto snowy ground
-    hemiGround: 0x829cc4, // Soft blue-grey bounce (never black!)
-    hemiIntensity: 0.94,
+    hemiSky: 0x7cb0ff, // Cool blue sky fill so shadows are cool blue, NEVER black!
+    hemiGround: 0x5c759e, // Cool blue-slate ground bounce
+    hemiIntensity: 1.02,
     rimColor: 0xf8b0cb,
     rimIntensity: 0.45,
     lampGlow: 2.2,
@@ -379,6 +390,8 @@ export class MegaCityEngine {
   private textures: ProceduralTextureSet;
   private mats: CityMaterials;
   private city: CityWorld;
+  private alpineZone: AlpineZoneHandle;
+  private infiniteChunks: InfiniteChunkStreamer;
   private traffic: TrafficSystem;
   private particles: ParticlePool;
   private wheelSnow: WheelSnowSystem;
@@ -468,12 +481,17 @@ export class MegaCityEngine {
   private elapsed = 0;
   private hudEmitTimer = 0;
   private activeChunks = 0;
+  private chunkX = 0;
+  private chunkZ = 0;
+  private streamedAlpineChunks = 0;
+  private distanceMeters = 0;
   private resizeObserver: ResizeObserver;
 
   constructor(
     container: HTMLElement,
     opts: {
       autostart: boolean;
+      initialView?: 'city' | 'alpine' | 'cabin';
       onHudUpdate: (snap: HudSnapshot) => void;
       onInteractLandmark: (landmark: LandmarkDef) => void;
     },
@@ -603,6 +621,21 @@ export class MegaCityEngine {
     // 6. Build Chunk-Streamed 6-District City (includes frozen mirror lake & SSS snowbanks)
     this.city = buildMegaCity(this.mats, maxAniso, this.isSoftwareGl);
     this.scene.add(this.city.root);
+
+    // 6b. Build Hero Alpine Vista (512×512 ridged peaks, vertical cliff, waterfall, planar lake,
+    // cabin + glowing orange windows/lamps, 25-ring alpha-cut spruce trees, 10k+ grass tufts, mist)
+    this.alpineZone = createAlpineZone({
+      isSoftwareGl: this.isSoftwareGl,
+      maxAnisotropy: maxAniso,
+    });
+    this.scene.add(this.alpineZone.group);
+
+    // 6c. Build Infinite Procedural Chunk Streamer ("Chalte rhao, duniya khatam nahi hogi!")
+    this.infiniteChunks = createInfiniteChunkStreamer({
+      sharedGroundMat: this.alpineZone.groundMat,
+      isSoftwareGl: this.isSoftwareGl,
+    });
+    this.scene.add(this.infiniteChunks.root);
 
     // 7. Traffic Pool, Wheel Snow Spray (Prompt 9), Volumetric Haze/Shafts (Prompt 10) & Particle Pool
     this.traffic = new TrafficSystem(this.mats, 22);
@@ -793,6 +826,35 @@ export class MegaCityEngine {
     this.bindEvents();
 
     // 13. Set initial state (Title Live-World Tour or ?autostart=1) & snap evening lighting/glows
+    if (opts.initialView === 'alpine') {
+      const ov = this.alpineZone.overlookSpawn;
+      this.controller.reset(ov.x, ov.z, ov.yaw);
+      this.controller.y = Math.max(ALPINE_CONFIG.waterLevel + 0.25, sampleAlpineHeight(ov.x, ov.z).height);
+      this.controller.camYaw = ov.camYaw;
+      this.controller.camPitch = ov.camPitch;
+      this.controller.camDist = 9.0;
+      this.playerRoot.position.set(this.controller.x, this.controller.y, this.controller.z);
+      this.playerRoot.rotation.y = this.controller.yaw;
+      const stats = this.infiniteChunks.update(this.controller.x, this.controller.z);
+      this.chunkX = stats.chunkX;
+      this.chunkZ = stats.chunkZ;
+      this.streamedAlpineChunks = stats.activeChunks;
+      this.distanceMeters = stats.distanceMeters;
+    } else if (opts.initialView === 'cabin') {
+      const cab = this.alpineZone.cabinInteriorSpawn;
+      this.controller.reset(cab.x, cab.z, cab.yaw);
+      this.controller.y = cab.y;
+      this.controller.camYaw = cab.camYaw;
+      this.controller.camPitch = cab.camPitch;
+      this.controller.camDist = 1.85;
+      this.playerRoot.position.set(cab.x, cab.y, cab.z);
+      this.playerRoot.rotation.y = this.controller.yaw;
+      const stats = this.infiniteChunks.update(this.controller.x, this.controller.z);
+      this.chunkX = stats.chunkX;
+      this.chunkZ = stats.chunkZ;
+      this.streamedAlpineChunks = stats.activeChunks;
+      this.distanceMeters = stats.distanceMeters;
+    }
     this.applyTimeOfDayLighting(0.016, true);
     this.setPhase(opts.autostart ? 'playing' : 'title', false);
     this.controller.updateCamera(0.016, this.camera, true);
@@ -983,6 +1045,60 @@ export class MegaCityEngine {
     this.playerRoot.position.set(this.controller.x, this.controller.y, this.controller.z);
     this.playerRoot.rotation.y = this.controller.yaw;
     this.controller.updateCamera(0.016, this.camera, true, this.reducedMotion);
+    const stats = this.infiniteChunks.update(this.controller.x, this.controller.z);
+    this.chunkX = stats.chunkX;
+    this.chunkZ = stats.chunkZ;
+    this.streamedAlpineChunks = stats.activeChunks;
+    this.distanceMeters = stats.distanceMeters;
+    this.emitHud();
+  }
+
+  teleportToAlpine(): void {
+    this.cancelCrafting(false);
+    const ov = this.alpineZone.overlookSpawn;
+    this.controller.reset(ov.x, ov.z, ov.yaw);
+    this.controller.y = Math.max(ALPINE_CONFIG.waterLevel + 0.25, sampleAlpineHeight(ov.x, ov.z).height);
+    this.controller.camYaw = ov.camYaw;
+    this.controller.camPitch = ov.camPitch;
+    this.controller.camDist = 9.0;
+    this.playerRoot.position.set(this.controller.x, this.controller.y, this.controller.z);
+    this.playerRoot.rotation.y = this.controller.yaw;
+    this.controller.updateCamera(0.016, this.camera, true, this.reducedMotion);
+    const stats = this.infiniteChunks.update(this.controller.x, this.controller.z);
+    this.chunkX = stats.chunkX;
+    this.chunkZ = stats.chunkZ;
+    this.streamedAlpineChunks = stats.activeChunks;
+    this.distanceMeters = stats.distanceMeters;
+    this.settingsDirty = true;
+    this.showToast('Alpine Lake — Chalte rhao, duniya khatam nahi hogi!');
+    this.emitHud();
+  }
+
+  teleportToCity(): void {
+    this.resetPlayerPosition();
+    this.settingsDirty = true;
+    this.showToast('Returned to Civic Plaza');
+    this.emitHud();
+  }
+
+  teleportToCabin(): void {
+    this.cancelCrafting(false);
+    const cab = this.alpineZone.cabinInteriorSpawn;
+    this.controller.reset(cab.x, cab.z, cab.yaw);
+    this.controller.y = cab.y;
+    this.controller.camYaw = cab.camYaw;
+    this.controller.camPitch = cab.camPitch;
+    this.controller.camDist = 1.85;
+    this.playerRoot.position.set(cab.x, cab.y, cab.z);
+    this.playerRoot.rotation.y = this.controller.yaw;
+    this.controller.updateCamera(0.016, this.camera, true, this.reducedMotion);
+    const stats = this.infiniteChunks.update(this.controller.x, this.controller.z);
+    this.chunkX = stats.chunkX;
+    this.chunkZ = stats.chunkZ;
+    this.streamedAlpineChunks = stats.activeChunks;
+    this.distanceMeters = stats.distanceMeters;
+    this.settingsDirty = true;
+    this.showToast('Entered Lakeside Cabin Interior');
     this.emitHud();
   }
 
@@ -2039,13 +2155,18 @@ export class MegaCityEngine {
           this.renderer.shadowMap.needsUpdate = true;
         }
 
-        // Update chunk streaming & distant landmark locator tags around player
+        // Update city chunk streaming + infinite procedural alpine terrain chunks
         const profile = QUALITY_PROFILES[this.resolvedQuality];
         this.activeChunks = this.city.updateStreaming(
           this.controller.x,
           this.controller.z,
           profile.chunkRadius,
         );
+        const infStats = this.infiniteChunks.update(this.controller.x, this.controller.z);
+        this.chunkX = infStats.chunkX;
+        this.chunkZ = infStats.chunkZ;
+        this.streamedAlpineChunks = infStats.activeChunks;
+        this.distanceMeters = infStats.distanceMeters;
         this.city.updateLandmarkMarkers(this.controller.x, this.controller.z);
 
         // Animate fountain ripples, overflow waterfall curtain, aerated plume & falling sakura petals
@@ -2105,8 +2226,29 @@ export class MegaCityEngine {
           shaftScale,
         );
         this.city.updateSnowSSS(this.skyUniforms.uSunDir.value, this.sunLight.color);
-        // Planar reflection pass from below the ice plane BEFORE main EffectComposer pass
+        const fogHazeScale = Math.max(0.25, this.graphicsSettings.fogDensity * this.weatherParams.fogMultiplier);
+        this.alpineZone.update(
+          this.elapsed,
+          dt,
+          this.skyUniforms.uSunDir.value,
+          this.sunLight.color,
+          fogHazeScale,
+        );
+        this.infiniteChunks.updateAtmosphere(
+          this.elapsed,
+          this.skyUniforms.uSunDir.value,
+          this.sunLight.color,
+        );
+        // Planar reflection pass for both the city frozen lake and the alpine lake
         this.city.frozenLake.renderReflection(
+          this.renderer,
+          this.scene,
+          this.camera,
+          this.skyUniforms.uSunDir.value,
+          this.sunLight.color,
+          this.elapsed,
+        );
+        this.alpineZone.renderReflection(
           this.renderer,
           this.scene,
           this.camera,
@@ -2154,11 +2296,14 @@ export class MegaCityEngine {
   private emitHud(): void {
     const dist = findDistrictAt(this.controller.x, this.controller.z, DISTRICTS);
     const near = findNearestLandmark(this.controller.x, this.controller.z, LANDMARKS);
+    const inAlpine =
+      Math.abs(this.controller.x) > ALPINE_CONFIG.cityHalfExtent ||
+      Math.abs(this.controller.z) > ALPINE_CONFIG.cityHalfExtent;
     this.onHudUpdate({
       phase: this.phase,
-      districtName: dist.name,
-      districtShort: dist.shortLabel,
-      districtAccent: dist.accentHex,
+      districtName: inAlpine ? 'Alpine Lake & Ridged Peaks' : dist.name,
+      districtShort: inAlpine ? 'Alpine Valley' : dist.shortLabel,
+      districtAccent: inAlpine ? '#60A5FA' : dist.accentHex,
       compass: yawToCompassLabel(this.controller.camYaw),
       playerX: Math.round(this.controller.x),
       playerZ: Math.round(this.controller.z),
@@ -2184,6 +2329,13 @@ export class MegaCityEngine {
       activeWeather: this.targetWeather,
       fps: this.currentFps,
       effectiveFogDensity: this.effectiveFogDensity,
+      chunkX: this.chunkX,
+      chunkZ: this.chunkZ,
+      streamedAlpineChunks: this.streamedAlpineChunks,
+      distanceMeters: this.distanceMeters,
+      inAlpineZone:
+        Math.abs(this.controller.x) > ALPINE_CONFIG.cityHalfExtent ||
+        Math.abs(this.controller.z) > ALPINE_CONFIG.cityHalfExtent,
     });
   }
 
@@ -2207,6 +2359,8 @@ export class MegaCityEngine {
     canvas.removeEventListener('webglcontextrestored', this.handleContextRestored);
 
     this.city.dispose();
+    this.alpineZone.dispose();
+    this.infiniteChunks.dispose();
     this.traffic.dispose();
     this.wheelSnow.dispose();
     this.volumetrics.dispose();

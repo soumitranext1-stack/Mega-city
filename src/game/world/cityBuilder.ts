@@ -352,34 +352,31 @@ export function buildMegaCity(
   const treeAOGeo = new THREE.PlaneGeometry(3.2, 3.2);
   treeAOGeo.rotateX(-Math.PI * 0.5);
 
-  // --- 1. CONTINUOUS BASE TERRAIN & HORIZON RING (expanded for 520m Mega City) ---
-  const baseGround = new THREE.Mesh(new THREE.PlaneGeometry(1480, 1480), snowGroundMat);
+  // --- 1. CONTINUOUS BASE TERRAIN (fitted to the 496m Mega City plateau so infinite Alpine terrain & lake sit cleanly outside!) ---
+  const baseGround = new THREE.Mesh(new THREE.PlaneGeometry(496, 496), snowGroundMat);
   baseGround.rotation.x = -Math.PI * 0.5;
   baseGround.position.y = -0.06;
   baseGround.receiveShadow = true;
   root.add(baseGround);
 
-  const coreGround = new THREE.Mesh(new THREE.PlaneGeometry(536, 536), snowApronMat);
+  const coreGround = new THREE.Mesh(new THREE.PlaneGeometry(488, 488), snowApronMat);
   coreGround.rotation.x = -Math.PI * 0.5;
   coreGround.position.y = -0.02;
   coreGround.receiveShadow = true;
   root.add(coreGround);
 
-  const bay = new THREE.Mesh(new THREE.PlaneGeometry(380, 1180), mats.water);
+  const bay = new THREE.Mesh(new THREE.PlaneGeometry(340, 480), mats.water);
   bay.rotation.x = -Math.PI * 0.5;
-  bay.position.set(455, -0.04, 0);
+  bay.position.set(455, -0.04, 160);
   root.add(bay);
 
-  // Soft rolling snow-covered coastal headland domes (pushed out past grand 520m perimeter)
+  // Soft rolling coastal headland domes kept on south side only (north horizon is pure ridged Alpine peaks!)
   const hillGeo = new THREE.SphereGeometry(145, 22, 12, 0, Math.PI * 2, 0, Math.PI * 0.52);
   const hillMat = snowGroundMat.clone();
   hillMat.color.setHex(0xdce6f5);
   const hillCoords: Array<[number, number, number, number]> = [
-    [-445, -325, 1.5, 0.25],
-    [-475, 70, 1.7, 0.3],
+    [-475, 190, 1.7, 0.3],
     [-415, 405, 1.4, 0.22],
-    [-55, -495, 1.7, 0.25],
-    [195, -505, 1.55, 0.22],
     [0, 485, 1.8, 0.25],
   ];
   for (const [hx, hz, sx, sy] of hillCoords) {
@@ -1293,14 +1290,9 @@ export function buildMegaCity(
   const petals = new FallingPetalsSystem(petalSources, 260);
   root.add(petals.mesh);
 
-  // Distant decorative backdrop towers beyond the expanded 520m skyline
+  // Distant decorative backdrop towers kept strictly west/south of the northern Alpine Lake valley
   const bgSpecs: Array<[number, number, number, number, number, number]> = [
-    [-290, -310, 30, 108, 28, 0],
-    [-160, -328, 32, 92, 26, 1],
-    [15, -340, 36, 128, 30, 2],
-    [145, -325, 30, 86, 26, 0],
     [-325, -135, 28, 72, 28, 2],
-    [265, -305, 28, 82, 26, 1],
   ];
   for (const [bx, bz, bw, bh, bd, matIdx] of bgSpecs) {
     const towerMat =
@@ -1423,7 +1415,7 @@ export function buildMegaCity(
     for (let i = 0; i < landmarkSprites.length; i++) {
       const item = landmarkSprites[i];
       const dist = Math.hypot(item.x - playerX, item.z - playerZ);
-      if (dist < 26) {
+      if (dist < 26 || dist > 220) {
         item.sprite.visible = false;
         continue;
       }

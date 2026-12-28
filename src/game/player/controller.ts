@@ -14,6 +14,7 @@ import {
   resolvePlayerMovingCollisions,
   shortestAngleDelta,
 } from '../rules';
+import { ALPINE_CONFIG, sampleAlpineHeight } from '../world/alpineMath';
 
 export interface VirtualInput {
   moveX: number; // -1 left .. +1 right
@@ -254,23 +255,33 @@ export class PlayerController {
       staticBoxes,
       dynamicColliders,
       npcCircles,
-      WORLD_CONFIG.playableBound,
+      1_000_000,
     );
     this.x = resolved.x;
     this.z = resolved.z;
 
-    // Subtle elevation step down when crossing onto asphalt roads across ALL ring boulevards (±56, ±136, ±216)
+    // Follow flat city road/sidewalk heights inside Mega City, or infinite alpine terrain outside!
     const absX = Math.abs(this.x);
     const absZ = Math.abs(this.z);
-    let onRoad = false;
-    for (let i = 0; i < WORLD_CONFIG.roadCenters.length; i++) {
-      const rc = Math.abs(WORLD_CONFIG.roadCenters[i]);
-      if (Math.abs(absX - rc) < 6.5 || Math.abs(absZ - rc) < 6.5) {
-        onRoad = true;
-        break;
+    let targetGroundY: number;
+    if (absX > ALPINE_CONFIG.cityHalfExtent || absZ > ALPINE_CONFIG.cityHalfExtent) {
+      if (Math.hypot(this.x - 26, this.z - -308) < 4.2) {
+        targetGroundY = 1.99;
+      } else {
+        const sample = sampleAlpineHeight(this.x, this.z);
+        targetGroundY = Math.max(ALPINE_CONFIG.waterLevel + 0.15, sample.height);
       }
+    } else {
+      let onRoad = false;
+      for (let i = 0; i < WORLD_CONFIG.roadCenters.length; i++) {
+        const rc = Math.abs(WORLD_CONFIG.roadCenters[i]);
+        if (Math.abs(absX - rc) < 6.5 || Math.abs(absZ - rc) < 6.5) {
+          onRoad = true;
+          break;
+        }
+      }
+      targetGroundY = onRoad ? 0.02 : WORLD_CONFIG.sidewalkHeight;
     }
-    const targetGroundY = onRoad ? 0.02 : WORLD_CONFIG.sidewalkHeight;
     this.y = dampValue(this.y, targetGroundY, 16, dt);
 
     // Jump physics with short coyote window for responsive feel

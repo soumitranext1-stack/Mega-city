@@ -1,13 +1,16 @@
 import { useEffect, useRef } from 'react';
 import {
   ArrowUp,
+  Building2,
   CloudFog,
   CloudLightning,
   CloudRain,
   CloudSnow,
   Compass,
   Hand,
+  Home,
   Moon,
+  Mountain,
   Pause,
   SlidersHorizontal,
   Sun,
@@ -34,6 +37,8 @@ interface GameHudProps {
   onCycleTime: () => void;
   onCycleWeather: () => void;
   onToggleGraphics: () => void;
+  onToggleZone: () => void;
+  onGoCabin: () => void;
   onInteract: () => void;
   onJump: () => void;
   onVirtualMove: (x: number, y: number) => void;
@@ -184,6 +189,8 @@ export function GameHud({
   onCycleTime,
   onCycleWeather,
   onToggleGraphics,
+  onToggleZone,
+  onGoCabin,
   onInteract,
   onJump,
   onVirtualMove,
@@ -301,6 +308,31 @@ export function GameHud({
             </span>
           </div>
 
+          <div
+            className="self-start px-2.5 py-1.5"
+            style={{
+              backgroundColor: 'rgba(16, 24, 36, 0.84)',
+              borderLeft: '3px solid #60A5FA',
+              borderTop: '1px solid rgba(255,255,255,0.12)',
+              borderRight: '1px solid rgba(255,255,255,0.12)',
+              borderBottom: '1px solid rgba(255,255,255,0.12)',
+              borderRadius: '4px',
+            }}
+            data-testid="hud-chunk-streaming"
+          >
+            <div className="flex items-center justify-between gap-3">
+              <span className="text-[10px] font-bold uppercase tracking-[0.14em] text-[#93C5FD]">
+                Chunk Streaming
+              </span>
+              <span className="font-mono-num text-[10px] text-[#E2E8F0]">
+                ({hud.chunkX}, {hud.chunkZ}) · {hud.distanceMeters}m
+              </span>
+            </div>
+            <div className="text-[10px] text-[#CBD5E1] leading-snug">
+              Chalte rhao, duniya khatam nahi hogi!
+            </div>
+          </div>
+
           {hud.graphicsSettings.showFps && (
             <div
               className="self-start px-2.5 py-1 flex items-center gap-2 text-[11px] font-mono-num font-semibold"
@@ -365,6 +397,60 @@ export function GameHud({
               </div>
             </div>
           </div>
+
+          {hud.inAlpineZone && (
+            <button
+              type="button"
+              tabIndex={-1}
+              onClick={(e) => {
+                e.currentTarget.blur();
+                onGoCabin();
+              }}
+              aria-label="Enter Cabin Interior"
+              title="Enter Cabin Interior"
+              data-testid="cabin-button"
+              className="h-9 sm:h-10 px-2.5 flex items-center gap-1.5 text-[#FFD166] hover:bg-white/15 cursor-pointer transition-colors"
+              style={{
+                backgroundColor: 'rgba(16, 24, 36, 0.82)',
+                border: '1px solid rgba(255,140,42,0.55)',
+                borderRadius: '5px',
+              }}
+            >
+              <Home className="w-4 h-4" aria-hidden="true" />
+              <span className="hidden md:inline text-[11px] font-medium whitespace-nowrap">
+                Cabin
+              </span>
+            </button>
+          )}
+
+          <button
+            type="button"
+            tabIndex={-1}
+            onClick={(e) => {
+              e.currentTarget.blur();
+              onToggleZone();
+            }}
+            aria-label={hud.inAlpineZone ? 'Return to City Plaza' : 'Visit Alpine Lake'}
+            title={hud.inAlpineZone ? 'Return to City Plaza' : 'Visit Alpine Lake'}
+            data-testid="zone-jump-button"
+            className="h-9 sm:h-10 px-2.5 flex items-center gap-1.5 text-[#F4F1EA] hover:bg-white/15 cursor-pointer transition-colors"
+            style={{
+              backgroundColor: 'rgba(16, 24, 36, 0.82)',
+              border: hud.inAlpineZone
+                ? '1px solid rgba(203,166,92,0.5)'
+                : '1px solid rgba(96,165,250,0.45)',
+              borderRadius: '5px',
+            }}
+          >
+            {hud.inAlpineZone ? (
+              <Building2 className="w-4 h-4 text-[#FFD166]" aria-hidden="true" />
+            ) : (
+              <Mountain className="w-4 h-4 text-[#93C5FD]" aria-hidden="true" />
+            )}
+            <span className="hidden md:inline text-[11px] font-medium whitespace-nowrap">
+              {hud.inAlpineZone ? 'City' : 'Alpine'}
+            </span>
+          </button>
 
           <button
             type="button"

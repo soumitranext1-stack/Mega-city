@@ -43,6 +43,11 @@ const INITIAL_HUD: HudSnapshot = {
   activeWeather: 'clear',
   fps: 0,
   effectiveFogDensity: 0.0019,
+  chunkX: 0,
+  chunkZ: 0,
+  streamedAlpineChunks: 0,
+  distanceMeters: 27,
+  inAlpineZone: false,
 };
 
 export default function App() {
@@ -76,9 +81,13 @@ export default function App() {
     if (!mount) return;
     const params = new URLSearchParams(window.location.search);
     const autostart = params.get('autostart') === '1';
+    const viewParam = params.get('view');
+    const initialView: 'city' | 'alpine' | 'cabin' =
+      viewParam === 'cabin' ? 'cabin' : viewParam === 'alpine' ? 'alpine' : 'city';
 
     const engine = new MegaCityEngine(mount, {
       autostart,
+      initialView,
       onHudUpdate: (snap) => setHud(snap),
       onInteractLandmark: (lm) => {
         setActiveLandmark(lm);
@@ -187,6 +196,11 @@ export default function App() {
           onCycleTime={() => engineRef.current?.cycleTimeOfDay()}
           onCycleWeather={() => engineRef.current?.cycleWeatherMode()}
           onToggleGraphics={() => setGraphicsOpen((v) => !v)}
+          onToggleZone={() => {
+            if (hud.inAlpineZone) engineRef.current?.teleportToCity();
+            else engineRef.current?.teleportToAlpine();
+          }}
+          onGoCabin={() => engineRef.current?.teleportToCabin()}
           onInteract={() => engineRef.current?.triggerInteract()}
           onJump={() => engineRef.current?.triggerJump()}
           onVirtualMove={(x, y) => engineRef.current?.setVirtualMove(x, y)}
@@ -248,6 +262,10 @@ export default function App() {
           onToggleTouchControls={() => setForceTouch((v) => !v)}
           onResetPosition={() => {
             engineRef.current?.resetPlayerPosition();
+            engineRef.current?.setPhase('playing');
+          }}
+          onGoAlpine={() => {
+            engineRef.current?.teleportToAlpine();
             engineRef.current?.setPhase('playing');
           }}
           onResetProgress={() => {

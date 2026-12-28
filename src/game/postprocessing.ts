@@ -218,12 +218,12 @@ export function createFilmPipeline(
   const copyPass = new TexturePass(sceneRT.texture);
   composer.addPass(copyPass);
 
-  // Delicate cinematic bloom (half resolution) targeting only sun/lights/peak glints
+  // Delicate selective bloom (half resolution) targeting ONLY bright HDR emissive windows/lamps
   const bloomPass = new UnrealBloomPass(
     new THREE.Vector2(Math.max(1, Math.floor(width * 0.5)), Math.max(1, Math.floor(height * 0.5))),
     0.16,
-    0.45,
-    1.18,
+    0.35,
+    1.32,
   );
   composer.addPass(bloomPass);
 
