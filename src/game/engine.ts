@@ -72,6 +72,27 @@ import { TrafficSystem } from './world/traffic';
 import { installPcssShadows } from './world/snow';
 import { createVolumetricAtmosphere, type VolumetricAtmosphere } from './world/volumetricLight';
 import { type WheelEmitterState, WheelSnowSystem } from './world/wheelSnowParticles';
+import {
+  blendWeatherParams,
+  computeEffectiveFogDensity,
+  computeFpsValue,
+  computeLightningFlash,
+  cycleWeatherMode as stepWeatherMode,
+  DEFAULT_GRAPHICS_SETTINGS,
+  getWeatherDuration,
+  GRAPHICS_STORAGE_KEY,
+  type GraphicsSettings,
+  parseGraphicsSettings,
+  pickNextWeather,
+  WEATHER_PRESETS,
+  type WeatherMode,
+  type WeatherPresetNumeric,
+  type WeatherType,
+} from './weather';
+import {
+  createWeatherParticleSystem,
+  type WeatherParticleSystem,
+} from './world/weatherSystem';
 
 export interface HudSnapshot {
   phase: GamePhase;
@@ -97,6 +118,10 @@ export interface HudSnapshot {
   craftProgress: number;
   timeOfDay: TimeOfDay;
   toastMessage: string | null;
+  graphicsSettings: GraphicsSettings;
+  activeWeather: WeatherType;
+  fps: number;
+  effectiveFogDensity: number;
 }
 
 interface TimeOfDayPalette {
@@ -212,6 +237,9 @@ function createSkyDome(): {
     uSunDir: { value: THREE.Vector3 };
     uTime: { value: number };
     uEveningAmount: { value: number };
+    uCloudBoost: { value: number };
+    uOvercast: { value: number };
+    uFlash: { value: number };
   };
 } {
   const geo = new THREE.SphereGeometry(740, 32, 20);
@@ -222,6 +250,9 @@ function createSkyDome(): {
     uSunDir: { value: new THREE.Vector3(...eveningPal.sunOffset).normalize() },
     uTime: { value: 0 },
     uEveningAmount: { value: 1.0 },
+    uCloudBoost: { value: 0.0 },
+    uOvercast: { value: 0.0 },
+    uFlash: { value: 0.0 },
   };
   const mat = new THREE.ShaderMaterial({
     side: THREE.BackSide,
@@ -242,6 +273,9 @@ function createSkyDome(): {
       uniform vec3 uSunDir;
       uniform float uTime;
       uniform float uEveningAmount;
+      uniform float uCloudBoost;
+      uniform float uOvercast;
+      uniform float uFlash;
       varying vec3 vWorldPos;
 
       float hash(vec2 p) {
@@ -285,22 +319,23 @@ function createSkyDome(): {
           col = mix(uHorizonColor * 0.78, groundBounce, smoothstep(0.0, -0.35, dir.y));
         }
 
-        // Low warm evening sun ahead & radiant Mie scattering halo
+        // Low warm evening sun ahead & radiant Mie scattering halo (softened by overcast weather)
         float sunAmt = max(dot(dir, uSunDir), 0.0);
+        float sunVis = 1.0 - clamp(uOvercast * 0.85, 0.0, 0.88);
         vec3 warmHalo = mix(vec3(1.0, 0.90, 0.76), vec3(1.0, 0.62, 0.34), uEveningAmount);
-        col += warmHalo * pow(sunAmt, 5.5) * (0.28 + 0.38 * uEveningAmount);
-        col += vec3(1.0, 0.82, 0.58) * pow(sunAmt, 24.0) * (0.45 + 0.55 * uEveningAmount);
-        col += vec3(1.0, 0.96, 0.88) * smoothstep(0.9965, 0.9993, sunAmt) * 1.45;
+        col += warmHalo * pow(sunAmt, 5.5) * (0.28 + 0.38 * uEveningAmount) * sunVis;
+        col += vec3(1.0, 0.82, 0.58) * pow(sunAmt, 24.0) * (0.45 + 0.55 * uEveningAmount) * sunVis;
+        col += vec3(1.0, 0.96, 0.88) * smoothstep(0.9965, 0.9993, sunAmt) * 1.45 * sunVis;
 
-        // Lush drifting pink & rose-gold evening clouds above the horizon
+        // Lush drifting pink & rose-gold evening clouds above the horizon (thickens in rain/snow/storm)
         if (dir.y > 0.015) {
-          vec2 uv = dir.xz / (dir.y + 0.20) * 1.25 + vec2(uTime * 0.008, uTime * 0.003);
+          vec2 uv = dir.xz / (dir.y + 0.20) * 1.25 + vec2(uTime * (0.008 + uCloudBoost * 0.022), uTime * 0.003);
           float n = fbm(uv);
           float nDetail = fbm(uv * 2.1 + vec2(4.7, -2.3));
-          float cloudDensity = n * 0.72 + nDetail * 0.28;
-          float cloudMask = smoothstep(0.40, 0.72, cloudDensity) * smoothstep(0.015, 0.16, dir.y) * smoothstep(0.98, 0.55, dir.y);
+          float cloudDensity = n * 0.72 + nDetail * 0.28 + uCloudBoost * 0.24;
+          float cloudMask = smoothstep(0.40 - uCloudBoost * 0.16, 0.72 - uCloudBoost * 0.10, cloudDensity) * smoothstep(0.015, 0.16, dir.y) * smoothstep(0.98, 0.45, dir.y);
 
-          // Sunlit rose-peach edges vs soft lavender-pink undersides
+          // Sunlit rose-peach edges vs soft lavender-pink undersides (or moody slate-grey in storm)
           float rim = smoothstep(0.38, 0.78, cloudDensity) * (0.45 + 0.55 * pow(sunAmt, 2.0));
           vec3 dayShadow = vec3(0.82, 0.87, 0.94);
           vec3 dayLit = vec3(0.99, 0.97, 0.95);
@@ -309,8 +344,17 @@ function createSkyDome(): {
 
           vec3 cloudShade = mix(dayShadow, eveShadow, uEveningAmount);
           vec3 cloudBright = mix(dayLit, eveLit, uEveningAmount);
+          vec3 stormShade = mix(uHorizonColor * 0.52, uTopColor * 0.68, 0.45);
+          vec3 stormBright = mix(uHorizonColor * 0.95, vec3(0.62, 0.69, 0.78), 0.5);
+          cloudShade = mix(cloudShade, stormShade, uOvercast);
+          cloudBright = mix(cloudBright, stormBright, uOvercast);
           vec3 cloudCol = mix(cloudShade, cloudBright, clamp(rim, 0.0, 1.0));
-          col = mix(col, cloudCol, cloudMask * (0.68 + 0.16 * uEveningAmount));
+          col = mix(col, cloudCol, clamp(cloudMask * (0.68 + 0.16 * uEveningAmount + uCloudBoost * 0.25), 0.0, 0.94));
+        }
+
+        // Brief storm lightning illumination across upper sky & cloud deck
+        if (uFlash > 0.001) {
+          col += vec3(0.76, 0.84, 1.0) * uFlash * (0.45 + 0.55 * smoothstep(0.0, 0.5, dir.y));
         }
 
         gl_FragColor = vec4(col, 1.0);
@@ -340,6 +384,7 @@ export class MegaCityEngine {
   private wheelSnow: WheelSnowSystem;
   private wheelBuf: WheelEmitterState[] = [];
   private volumetrics: VolumetricAtmosphere;
+  private weatherParticles: WeatherParticleSystem;
   private filmPipeline: FilmPipeline;
   private sharpFocusVec = new THREE.Vector3();
   private playerRoot = new THREE.Group();
@@ -368,6 +413,9 @@ export class MegaCityEngine {
     uSunDir: { value: THREE.Vector3 };
     uTime: { value: number };
     uEveningAmount: { value: number };
+    uCloudBoost: { value: number };
+    uOvercast: { value: number };
+    uFlash: { value: number };
   };
   private beaconRing: THREE.Mesh;
   private contractBeacon: THREE.Mesh;
@@ -382,6 +430,23 @@ export class MegaCityEngine {
   private disposed = false;
 
   private craftState: CraftState;
+  private graphicsSettings: GraphicsSettings;
+  private fromWeather: WeatherType = 'clear';
+  private targetWeather: WeatherType = 'clear';
+  private weatherBlend = 1;
+  private weatherTimer = 42;
+  private weatherParams: WeatherPresetNumeric = blendWeatherParams('clear', 'clear', 1);
+  private lightningElapsed = 10;
+  private lightningCooldown = 4.5;
+  private lightningIntensity = 0;
+  private weatherAudioTimer = 0;
+  private effectiveFogDensity = 0.0019;
+  private settingsDirty = false;
+  private fpsSamples = new Float32Array(28);
+  private fpsIdx = 0;
+  private fpsCount = 0;
+  private fpsWarmupSkipped = false;
+  private currentFps = 0;
   private isCrafting = false;
   private craftingProductId: ProductId = 'stool';
   private craftElapsed = 0;
@@ -433,6 +498,24 @@ export class MegaCityEngine {
     } catch {
       this.craftState = createInitialCraftState();
     }
+    try {
+      this.graphicsSettings = parseGraphicsSettings(
+        typeof window !== 'undefined'
+          ? window.localStorage.getItem(GRAPHICS_STORAGE_KEY)
+          : null,
+      );
+    } catch {
+      this.graphicsSettings = { ...DEFAULT_GRAPHICS_SETTINGS };
+    }
+    if (this.graphicsSettings.weatherMode !== 'auto') {
+      this.fromWeather = this.graphicsSettings.weatherMode;
+      this.targetWeather = this.graphicsSettings.weatherMode;
+    } else {
+      this.fromWeather = 'clear';
+      this.targetWeather = 'clear';
+      this.weatherTimer = getWeatherDuration('clear', Math.random());
+    }
+    this.weatherParams = blendWeatherParams(this.fromWeather, this.targetWeather, 1);
 
     // 1. Renderer setup with ACESFilmic tone mapping and software-GL guard
     this.renderer = new THREE.WebGLRenderer({
@@ -532,11 +615,15 @@ export class MegaCityEngine {
     this.volumetrics = createVolumetricAtmosphere();
     this.scene.add(this.volumetrics.group);
 
+    this.weatherParticles = createWeatherParticleSystem(1600, 1200);
+    this.scene.add(this.weatherParticles.group);
+
     this.particles = new ParticlePool(96);
     this.scene.add(this.particles.mesh);
 
     // Film post-processing pipeline: Bloom + Velocity Motion Blur + Film Color Grade (Prompts 11 & 12)
     this.filmPipeline = createFilmPipeline(this.renderer, this.scene, this.camera, w, h);
+    this.filmPipeline.bloomPass.strength = this.graphicsSettings.bloomStrength;
 
     // 8. Grounded Landmark Beacon Ring & Rotating Active Contract Diamond
     const ringGeo = new THREE.RingGeometry(1.05, 1.32, 32);
@@ -823,7 +910,8 @@ export class MegaCityEngine {
     this.handleResize();
 
     const profile = QUALITY_PROFILES[this.resolvedQuality];
-    const useShadows = profile.shadows && !this.isSoftwareGl;
+    const useShadows =
+      profile.shadows && this.graphicsSettings.shadowsEnabled && !this.isSoftwareGl;
     this.renderer.shadowMap.enabled = useShadows;
     this.sunLight.castShadow = useShadows;
     if (useShadows) {
@@ -843,7 +931,12 @@ export class MegaCityEngine {
       this.renderer.shadowMap.needsUpdate = true;
     }
 
-    this.fog.density = profile.fogDensity;
+    this.effectiveFogDensity = computeEffectiveFogDensity(
+      profile.fogDensity,
+      this.weatherParams.fogMultiplier,
+      this.graphicsSettings.fogDensity,
+    );
+    this.fog.density = this.effectiveFogDensity;
     this.traffic.setActiveCount(profile.trafficCount);
     this.city.petals.setActiveCount(
       this.resolvedQuality === 'low' ? 95 : this.resolvedQuality === 'balanced' ? 185 : 260,
@@ -856,6 +949,7 @@ export class MegaCityEngine {
       this.controller.z,
       profile.chunkRadius,
     );
+    this.settingsDirty = true;
     this.emitHud();
   }
 
@@ -929,83 +1023,185 @@ export class MegaCityEngine {
   }
 
   private applyTimeOfDayLighting(dt: number, snap = false): void {
-    if (this.lightingSettled && !snap) return;
+    const wp = this.weatherParams;
+    const gs = this.graphicsSettings;
+    const wTarget = WEATHER_PRESETS[this.targetWeather];
+    const wFrom = WEATHER_PRESETS[this.fromWeather];
+    const wb = this.weatherBlend;
+
+    const baseFog = QUALITY_PROFILES[this.resolvedQuality].fogDensity;
+    this.effectiveFogDensity = computeEffectiveFogDensity(
+      baseFog,
+      wp.fogMultiplier,
+      gs.fogDensity,
+    );
+    this.fog.density = this.effectiveFogDensity;
+    this.filmPipeline.bloomPass.strength = gs.bloomStrength;
+
+    const needsUpdate =
+      snap ||
+      !this.lightingSettled ||
+      this.settingsDirty ||
+      this.weatherBlend < 1 ||
+      this.lightningIntensity > 0.001;
+    if (!needsUpdate) return;
+
     const p = TIME_PALETTES[this.timeOfDay];
     const lambda = snap ? 100 : 7.5;
     const k = snap ? 1 : 1 - Math.exp(-lambda * dt);
 
-    _targetColor.setHex(p.skyTop);
-    this.skyUniforms.uTopColor.value.lerp(_targetColor, k);
+    // Blend sky & fog colors with active weather palette
+    const tintAmt = wp.skyTintStrength * Math.min(1, gs.weatherIntensity);
+    const skyTopTarget = _targetColor.setHex(p.skyTop).clone();
+    const wTop = new THREE.Color(wFrom.skyTopTint).lerp(new THREE.Color(wTarget.skyTopTint), wb);
+    skyTopTarget.lerp(wTop, tintAmt);
 
-    _targetColor.setHex(p.skyHorizon);
-    this.skyUniforms.uHorizonColor.value.lerp(_targetColor, k);
-    (this.scene.background as THREE.Color).lerp(_targetColor, k);
-    this.fog.color.lerp(_targetColor, k);
+    const skyHorizTarget = new THREE.Color(p.skyHorizon);
+    const wHoriz = new THREE.Color(wFrom.skyHorizonTint).lerp(new THREE.Color(wTarget.skyHorizonTint), wb);
+    skyHorizTarget.lerp(wHoriz, tintAmt);
+
+    const fogTarget = new THREE.Color(p.skyHorizon);
+    const wFog = new THREE.Color(wFrom.fogTint).lerp(new THREE.Color(wTarget.fogTint), wb);
+    fogTarget.lerp(wFog, tintAmt);
+
+    this.skyUniforms.uTopColor.value.lerp(skyTopTarget, k);
+    this.skyUniforms.uHorizonColor.value.lerp(skyHorizTarget, k);
+    (this.scene.background as THREE.Color).lerp(fogTarget, k);
+    this.fog.color.lerp(fogTarget, k);
 
     _targetVec.set(p.sunOffset[0], p.sunOffset[1], p.sunOffset[2]).normalize();
     this.skyUniforms.uSunDir.value.lerp(_targetVec, k).normalize();
 
-    const targetEvening = this.timeOfDay === 'golden' ? 1.0 : this.timeOfDay === 'dusk' ? 0.5 : 0.0;
+    const baseEvening = this.timeOfDay === 'golden' ? 1.0 : this.timeOfDay === 'dusk' ? 0.5 : 0.0;
+    const targetEvening = baseEvening * (1 - wp.overcast * 0.72);
     this.skyUniforms.uEveningAmount.value = dampValue(
       this.skyUniforms.uEveningAmount.value,
       targetEvening,
       lambda,
       dt,
     );
+    this.skyUniforms.uCloudBoost.value = dampValue(
+      this.skyUniforms.uCloudBoost.value,
+      wp.cloudBoost * Math.min(1.2, gs.weatherIntensity),
+      lambda,
+      dt,
+    );
+    this.skyUniforms.uOvercast.value = dampValue(
+      this.skyUniforms.uOvercast.value,
+      wp.overcast * Math.min(1.0, gs.weatherIntensity),
+      lambda,
+      dt,
+    );
+    this.skyUniforms.uFlash.value = this.lightningIntensity;
+
+    const targetSunInt =
+      p.sunIntensity * wp.sunMultiplier * gs.sunIntensity + this.lightningIntensity * 2.4;
+    const targetHemiInt =
+      p.hemiIntensity * wp.hemiMultiplier * gs.ambientIntensity + this.lightningIntensity * 0.9;
+    const targetRimInt = p.rimIntensity * wp.rimMultiplier * gs.ambientIntensity;
+    const targetEnvInt =
+      p.envIntensity * wp.envMultiplier * (0.45 + 0.55 * gs.ambientIntensity);
+    const targetLampGlow = p.lampGlow + wp.lampGlowBoost;
+    const targetHeadlightGlow = p.headlightGlow + wp.lampGlowBoost * 0.65;
+    const targetWindowGlow = p.windowGlow + wp.windowGlowBoost;
 
     _targetColor.setHex(p.sunColor);
+    if (this.lightningIntensity > 0.05) {
+      _targetColor.lerp(new THREE.Color(0xcce2ff), Math.min(0.85, this.lightningIntensity));
+    }
     this.sunLight.color.lerp(_targetColor, k);
-    this.sunLight.intensity = dampValue(this.sunLight.intensity, p.sunIntensity, lambda, dt);
+    this.sunLight.intensity = dampValue(this.sunLight.intensity, targetSunInt, lambda, dt);
 
     _targetColor.setHex(p.hemiSky);
     this.hemiLight.color.lerp(_targetColor, k);
     _targetColor.setHex(p.hemiGround);
     this.hemiLight.groundColor.lerp(_targetColor, k);
-    this.hemiLight.intensity = dampValue(this.hemiLight.intensity, p.hemiIntensity, lambda, dt);
+    this.hemiLight.intensity = dampValue(this.hemiLight.intensity, targetHemiInt, lambda, dt);
 
     _targetColor.setHex(p.rimColor);
     this.rimLight.color.lerp(_targetColor, k);
-    this.rimLight.intensity = dampValue(this.rimLight.intensity, p.rimIntensity, lambda, dt);
+    this.rimLight.intensity = dampValue(this.rimLight.intensity, targetRimInt, lambda, dt);
 
-    this.scene.environmentIntensity = dampValue(this.scene.environmentIntensity, p.envIntensity, lambda, dt);
+    this.scene.environmentIntensity = dampValue(
+      this.scene.environmentIntensity,
+      targetEnvInt,
+      lambda,
+      dt,
+    );
 
-    this.mats.lampGlow.emissiveIntensity = dampValue(this.mats.lampGlow.emissiveIntensity, p.lampGlow, lambda, dt);
-    this.mats.headlightGlow.emissiveIntensity = dampValue(this.mats.headlightGlow.emissiveIntensity, p.headlightGlow, lambda, dt);
-    this.mats.glassTowerCool.emissiveIntensity = dampValue(this.mats.glassTowerCool.emissiveIntensity, p.windowGlow, lambda, dt);
-    this.mats.glassTowerWarm.emissiveIntensity = dampValue(this.mats.glassTowerWarm.emissiveIntensity, p.windowGlow, lambda, dt);
-    this.mats.glassTowerBronze.emissiveIntensity = dampValue(this.mats.glassTowerBronze.emissiveIntensity, p.windowGlow, lambda, dt);
-    const targetFountainGlow = this.timeOfDay === 'dusk' ? 2.4 : this.timeOfDay === 'golden' ? 0.95 : 0.25;
-    this.mats.fountainGlow.emissiveIntensity = dampValue(this.mats.fountainGlow.emissiveIntensity, targetFountainGlow, lambda, dt);
-    const targetBeam = this.timeOfDay === 'dusk' ? 0.42 : this.timeOfDay === 'golden' ? 0.28 : 0.08;
+    this.mats.lampGlow.emissiveIntensity = dampValue(
+      this.mats.lampGlow.emissiveIntensity,
+      targetLampGlow,
+      lambda,
+      dt,
+    );
+    this.mats.headlightGlow.emissiveIntensity = dampValue(
+      this.mats.headlightGlow.emissiveIntensity,
+      targetHeadlightGlow,
+      lambda,
+      dt,
+    );
+    this.mats.glassTowerCool.emissiveIntensity = dampValue(
+      this.mats.glassTowerCool.emissiveIntensity,
+      targetWindowGlow,
+      lambda,
+      dt,
+    );
+    this.mats.glassTowerWarm.emissiveIntensity = dampValue(
+      this.mats.glassTowerWarm.emissiveIntensity,
+      targetWindowGlow,
+      lambda,
+      dt,
+    );
+    this.mats.glassTowerBronze.emissiveIntensity = dampValue(
+      this.mats.glassTowerBronze.emissiveIntensity,
+      targetWindowGlow,
+      lambda,
+      dt,
+    );
+    const targetFountainGlow =
+      (this.timeOfDay === 'dusk' ? 2.4 : this.timeOfDay === 'golden' ? 0.95 : 0.25) +
+      wp.lampGlowBoost * 0.22;
+    this.mats.fountainGlow.emissiveIntensity = dampValue(
+      this.mats.fountainGlow.emissiveIntensity,
+      targetFountainGlow,
+      lambda,
+      dt,
+    );
+    const targetBeam =
+      (this.timeOfDay === 'dusk' ? 0.42 : this.timeOfDay === 'golden' ? 0.28 : 0.08) +
+      wp.overcast * 0.2;
     this.traffic.setHeadlightBeamIntensity(targetBeam);
 
     const converged =
       snap ||
-      (Math.abs(this.sunLight.intensity - p.sunIntensity) < 0.008 &&
-        Math.abs(this.scene.environmentIntensity - p.envIntensity) < 0.008 &&
-        Math.abs(this.mats.lampGlow.emissiveIntensity - p.lampGlow) < 0.02);
+      (this.weatherBlend >= 1 &&
+        this.lightningIntensity <= 0.001 &&
+        Math.abs(this.sunLight.intensity - targetSunInt) < 0.01 &&
+        Math.abs(this.scene.environmentIntensity - targetEnvInt) < 0.01 &&
+        Math.abs(this.mats.lampGlow.emissiveIntensity - targetLampGlow) < 0.02);
     if (converged) {
-      this.skyUniforms.uTopColor.value.setHex(p.skyTop);
-      this.skyUniforms.uHorizonColor.value.setHex(p.skyHorizon);
-      (this.scene.background as THREE.Color).setHex(p.skyHorizon);
-      this.fog.color.setHex(p.skyHorizon);
-      this.skyUniforms.uSunDir.value.set(p.sunOffset[0], p.sunOffset[1], p.sunOffset[2]).normalize();
-      this.skyUniforms.uEveningAmount.value = targetEvening;
-      this.sunLight.color.setHex(p.sunColor);
-      this.sunLight.intensity = p.sunIntensity;
-      this.hemiLight.color.setHex(p.hemiSky);
-      this.hemiLight.groundColor.setHex(p.hemiGround);
-      this.hemiLight.intensity = p.hemiIntensity;
-      this.rimLight.color.setHex(p.rimColor);
-      this.rimLight.intensity = p.rimIntensity;
-      this.scene.environmentIntensity = p.envIntensity;
-      this.mats.lampGlow.emissiveIntensity = p.lampGlow;
-      this.mats.headlightGlow.emissiveIntensity = p.headlightGlow;
-      this.mats.glassTowerCool.emissiveIntensity = p.windowGlow;
-      this.mats.glassTowerWarm.emissiveIntensity = p.windowGlow;
-      this.mats.glassTowerBronze.emissiveIntensity = p.windowGlow;
-      this.mats.fountainGlow.emissiveIntensity = targetFountainGlow;
       this.lightingSettled = true;
+      this.settingsDirty = false;
+      if (snap) {
+        this.skyUniforms.uTopColor.value.copy(skyTopTarget);
+        this.skyUniforms.uHorizonColor.value.copy(skyHorizTarget);
+        (this.scene.background as THREE.Color).copy(fogTarget);
+        this.fog.color.copy(fogTarget);
+        this.skyUniforms.uEveningAmount.value = targetEvening;
+        this.skyUniforms.uCloudBoost.value = wp.cloudBoost * Math.min(1.2, gs.weatherIntensity);
+        this.skyUniforms.uOvercast.value = wp.overcast * Math.min(1.0, gs.weatherIntensity);
+        this.sunLight.intensity = targetSunInt;
+        this.hemiLight.intensity = targetHemiInt;
+        this.rimLight.intensity = targetRimInt;
+        this.scene.environmentIntensity = targetEnvInt;
+        this.mats.lampGlow.emissiveIntensity = targetLampGlow;
+        this.mats.headlightGlow.emissiveIntensity = targetHeadlightGlow;
+        this.mats.glassTowerCool.emissiveIntensity = targetWindowGlow;
+        this.mats.glassTowerWarm.emissiveIntensity = targetWindowGlow;
+        this.mats.glassTowerBronze.emissiveIntensity = targetWindowGlow;
+        this.mats.fountainGlow.emissiveIntensity = targetFountainGlow;
+      }
       if (this.renderer.shadowMap.enabled) {
         this.renderer.shadowMap.needsUpdate = true;
       }
@@ -1073,6 +1269,205 @@ export class MegaCityEngine {
     this.showToast(`Lighting: ${labels[this.timeOfDay]}`, 1.8);
     this.emitHud();
     return this.timeOfDay;
+  }
+
+  private saveGraphicsSettings(): void {
+    try {
+      window.localStorage.setItem(
+        GRAPHICS_STORAGE_KEY,
+        JSON.stringify(this.graphicsSettings),
+      );
+    } catch {
+      // Ignore storage quota/private-mode errors
+    }
+  }
+
+  private transitionWeatherTo(next: WeatherType, announce = false): void {
+    if (next === this.targetWeather && this.weatherBlend >= 1) return;
+    this.fromWeather = this.targetWeather;
+    this.targetWeather = next;
+    this.weatherBlend = 0;
+    this.lightingSettled = false;
+    this.settingsDirty = true;
+    this.weatherTimer = getWeatherDuration(next, Math.random());
+    if (next === 'storm') {
+      this.lightningCooldown = 1.6 + Math.random() * 2.2;
+    } else {
+      this.lightningIntensity = 0;
+    }
+    if (announce) {
+      this.showToast(`Weather: ${WEATHER_PRESETS[next].label}`, 2.1);
+    }
+  }
+
+  private updateWeatherSimulation(dt: number): void {
+    // Auto weather cycle countdown
+    if (this.graphicsSettings.weatherMode === 'auto') {
+      this.weatherTimer -= dt;
+      if (this.weatherTimer <= 0) {
+        const next = pickNextWeather(this.targetWeather, Math.random());
+        this.transitionWeatherTo(next, this.phase === 'playing');
+      }
+    }
+
+    // Smooth cross-fade between previous and target weather preset
+    if (this.weatherBlend < 1) {
+      this.weatherBlend = Math.min(1, this.weatherBlend + dt / 1.8);
+      this.weatherParams = blendWeatherParams(
+        this.fromWeather,
+        this.targetWeather,
+        this.weatherBlend,
+      );
+      this.lightingSettled = false;
+    } else {
+      this.weatherParams = blendWeatherParams(
+        this.targetWeather,
+        this.targetWeather,
+        1,
+      );
+    }
+
+    const wInt = this.graphicsSettings.weatherIntensity;
+    const rainAmt = this.weatherParams.rainRate * wInt;
+    const snowAmt = this.weatherParams.snowRate * wInt;
+    const windSpd = this.weatherParams.windSpeed * (0.65 + 0.35 * wInt);
+
+    // Storm lightning flash & thunder trigger
+    if (this.weatherParams.lightningChance > 0.02) {
+      this.lightningElapsed += dt;
+      this.lightningCooldown -= dt;
+      if (this.lightningCooldown <= 0) {
+        this.lightningElapsed = 0;
+        this.lightningCooldown = 4.2 + Math.random() * 6.5;
+        this.audio.playThunder();
+      }
+      this.lightningIntensity = computeLightningFlash(this.lightningElapsed) * Math.min(1.2, wInt);
+    } else {
+      this.lightningElapsed = 10;
+      this.lightningIntensity = 0;
+    }
+
+    this.weatherParticles.update(
+      dt,
+      this.elapsed,
+      this.camera.position,
+      rainAmt,
+      snowAmt,
+      windSpd,
+    );
+
+    // Throttle smooth weather ambience ramps (~4 Hz)
+    this.weatherAudioTimer += dt;
+    if (this.weatherAudioTimer >= 0.25) {
+      this.weatherAudioTimer = 0;
+      this.audio.setWeatherAudio(
+        Math.min(1, rainAmt),
+        Math.min(1, windSpd / 6.5),
+      );
+    }
+  }
+
+  updateGraphicsSettings(patch: Partial<GraphicsSettings>): void {
+    const prevShadows = this.graphicsSettings.shadowsEnabled;
+    const prevWeather = this.graphicsSettings.weatherMode;
+    this.graphicsSettings = {
+      ...this.graphicsSettings,
+      ...patch,
+    };
+    this.saveGraphicsSettings();
+
+    this.filmPipeline.bloomPass.strength = this.graphicsSettings.bloomStrength;
+    if (this.graphicsSettings.shadowsEnabled !== prevShadows) {
+      const profile = QUALITY_PROFILES[this.resolvedQuality];
+      const useShadows =
+        profile.shadows && this.graphicsSettings.shadowsEnabled && !this.isSoftwareGl;
+      this.renderer.shadowMap.enabled = useShadows;
+      this.sunLight.castShadow = useShadows;
+      if (useShadows) {
+        this.renderer.shadowMap.needsUpdate = true;
+      }
+    }
+
+    if (
+      patch.weatherMode !== undefined &&
+      patch.weatherMode !== prevWeather
+    ) {
+      if (patch.weatherMode === 'auto') {
+        this.weatherTimer = getWeatherDuration(this.targetWeather, Math.random());
+        this.showToast(`Weather: Auto (${WEATHER_PRESETS[this.targetWeather].shortLabel})`, 1.9);
+      } else {
+        this.transitionWeatherTo(patch.weatherMode, true);
+        // Fast blend + immediate particle update for crisp manual weather switching
+        this.weatherBlend = 0.78;
+        this.weatherParams = blendWeatherParams(
+          this.fromWeather,
+          this.targetWeather,
+          this.weatherBlend,
+        );
+        this.weatherParticles.update(
+          0.016,
+          this.elapsed,
+          this.camera.position,
+          this.weatherParams.rainRate * this.graphicsSettings.weatherIntensity,
+          this.weatherParams.snowRate * this.graphicsSettings.weatherIntensity,
+          this.weatherParams.windSpeed * (0.65 + 0.35 * this.graphicsSettings.weatherIntensity),
+        );
+      }
+    }
+
+    this.lightingSettled = false;
+    this.settingsDirty = true;
+    this.applyTimeOfDayLighting(0.016, true);
+    this.volumetrics.update(
+      this.elapsed,
+      this.skyUniforms.uSunDir.value,
+      this.sunLight.color,
+      this.weatherParams.hazeOpacityScale * this.graphicsSettings.fogDensity,
+      Math.max(0.15, 1 - this.weatherParams.overcast * 0.78),
+    );
+    if (this.phase === 'paused' && !this.webglLost) {
+      this.filmPipeline.updateMotion(
+        this.camera,
+        null,
+        this.elapsed,
+        this.graphicsSettings.exposure * this.weatherParams.exposureMultiplier,
+        0.04,
+      );
+      this.filmPipeline.render();
+    }
+    this.emitHud();
+  }
+
+  resetGraphicsSettings(): void {
+    this.audio.unlock();
+    this.audio.playClick();
+    this.updateGraphicsSettings({ ...DEFAULT_GRAPHICS_SETTINGS });
+    this.transitionWeatherTo('clear', false);
+    this.weatherBlend = 1;
+    this.weatherParams = blendWeatherParams('clear', 'clear', 1);
+    this.lightingSettled = false;
+    this.settingsDirty = true;
+    this.applyTimeOfDayLighting(0.016, true);
+    this.showToast('Graphics & weather reset to default', 1.8);
+    this.emitHud();
+  }
+
+  setWeatherMode(mode: WeatherMode): void {
+    this.audio.unlock();
+    this.audio.playClick();
+    this.updateGraphicsSettings({ weatherMode: mode });
+  }
+
+  cycleWeatherMode(): WeatherMode {
+    const next = stepWeatherMode(this.graphicsSettings.weatherMode);
+    this.setWeatherMode(next);
+    return next;
+  }
+
+  toggleFpsOverlay(): boolean {
+    const next = !this.graphicsSettings.showFps;
+    this.updateGraphicsSettings({ showFps: next });
+    return next;
   }
 
   gatherOakAction(sourceLabel: string): void {
@@ -1437,10 +1832,25 @@ export class MegaCityEngine {
     const dt = Math.min(Math.max(rawDt, 0.001), 0.05);
 
     if (!this.webglLost) {
+      const frameMs = rawDt * 1000;
+      if (!this.fpsWarmupSkipped) {
+        this.fpsWarmupSkipped = true;
+      } else if (frameMs >= 2 && frameMs <= 15000) {
+        this.fpsSamples[this.fpsIdx] = frameMs;
+        this.fpsIdx = (this.fpsIdx + 1) % this.fpsSamples.length;
+        if (this.fpsCount < this.fpsSamples.length) this.fpsCount++;
+        this.currentFps = computeFpsValue(
+          this.fpsCount === this.fpsSamples.length
+            ? this.fpsSamples
+            : this.fpsSamples.subarray(0, this.fpsCount),
+        );
+      }
+
       this.shadowFrameCounter++;
       if (this.phase === 'title') {
         this.elapsed += dt;
         this.skyUniforms.uTime.value = this.elapsed;
+        this.updateWeatherSimulation(dt);
         this.applyTimeOfDayLighting(dt);
         this.updatePedestrians(dt);
         this.syncTrafficObstacles(false);
@@ -1462,6 +1872,7 @@ export class MegaCityEngine {
       } else if (this.phase === 'playing') {
         this.elapsed += dt;
         this.skyUniforms.uTime.value = this.elapsed;
+        this.updateWeatherSimulation(dt);
         this.applyTimeOfDayLighting(dt);
 
         if (this.toastTimer > 0) {
@@ -1678,12 +2089,21 @@ export class MegaCityEngine {
             this.slowFrameDuration = Math.max(0, this.slowFrameDuration - dt * 0.5);
           }
         }
-      } else if (this.phase === 'paused' && !this.lightingSettled) {
+      } else if (this.phase === 'paused' && (!this.lightingSettled || this.settingsDirty)) {
         this.applyTimeOfDayLighting(dt);
       }
 
-      if (this.phase !== 'paused' || !this.lightingSettled) {
-        this.volumetrics.update(this.elapsed, this.skyUniforms.uSunDir.value, this.sunLight.color);
+      if (this.phase !== 'paused' || !this.lightingSettled || this.settingsDirty) {
+        const hazeScale =
+          this.weatherParams.hazeOpacityScale * this.graphicsSettings.fogDensity;
+        const shaftScale = Math.max(0.12, 1 - this.weatherParams.overcast * 0.82);
+        this.volumetrics.update(
+          this.elapsed,
+          this.skyUniforms.uSunDir.value,
+          this.sunLight.color,
+          hazeScale,
+          shaftScale,
+        );
         this.city.updateSnowSSS(this.skyUniforms.uSunDir.value, this.sunLight.color);
         // Planar reflection pass from below the ice plane BEFORE main EffectComposer pass
         this.city.frozenLake.renderReflection(
@@ -1702,14 +2122,18 @@ export class MegaCityEngine {
           const speedRatio = Math.min(1, this.controller.speed / PLAYER_CONFIG.runSpeed);
           motionStrength = 0.14 + speedRatio * 0.44;
         }
+        const effectiveExposure =
+          this.graphicsSettings.exposure * this.weatherParams.exposureMultiplier +
+          this.lightningIntensity * 0.18;
         this.filmPipeline.updateMotion(
           this.camera,
           focus,
           this.elapsed,
-          0.96,
+          effectiveExposure,
           motionStrength,
         );
         this.filmPipeline.render();
+        this.settingsDirty = false;
       }
     }
 
@@ -1756,6 +2180,10 @@ export class MegaCityEngine {
         : 0,
       timeOfDay: this.timeOfDay,
       toastMessage: this.toastMessage,
+      graphicsSettings: this.graphicsSettings,
+      activeWeather: this.targetWeather,
+      fps: this.currentFps,
+      effectiveFogDensity: this.effectiveFogDensity,
     });
   }
 
@@ -1782,6 +2210,7 @@ export class MegaCityEngine {
     this.traffic.dispose();
     this.wheelSnow.dispose();
     this.volumetrics.dispose();
+    this.weatherParticles.dispose();
     this.filmPipeline.dispose();
     this.particles.dispose();
     this.glbPlayer?.dispose();

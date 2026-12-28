@@ -79,7 +79,13 @@ export function buildHeadlightBeams(
 
 export interface VolumetricAtmosphere {
   group: THREE.Group;
-  update: (elapsed: number, sunDir: THREE.Vector3, sunColor: THREE.Color) => void;
+  update: (
+    elapsed: number,
+    sunDir: THREE.Vector3,
+    sunColor: THREE.Color,
+    hazeScale?: number,
+    sunShaftScale?: number,
+  ) => void;
   dispose: () => void;
 }
 
@@ -98,6 +104,7 @@ export function createVolumetricAtmosphere(): VolumetricAtmosphere {
       uSunDir: { value: new THREE.Vector3(0.42, 0.16, -0.92).normalize() },
       uSunColor: { value: new THREE.Color(0xffb58a) },
       uHazeCool: { value: new THREE.Color(0x9fb8db) },
+      uOpacity: { value: 1.0 },
     },
     vertexShader: /* glsl */ `
       varying vec3 vWorldPos;
@@ -114,6 +121,7 @@ export function createVolumetricAtmosphere(): VolumetricAtmosphere {
       uniform vec3 uSunDir;
       uniform vec3 uSunColor;
       uniform vec3 uHazeCool;
+      uniform float uOpacity;
       varying vec3 vWorldPos;
       varying float vLayer;
 
@@ -145,8 +153,8 @@ export function createVolumetricAtmosphere(): VolumetricAtmosphere {
         // Forward Mie scatter when looking toward the low warm evening sun
         float scatter = pow(max(dot(normalize(toFrag), uSunDir), 0.0), 3.0);
         vec3 col = mix(uHazeCool, uSunColor, 0.22 + scatter * 0.68);
-        float alpha = heightAtten * nearFade * farFade * (0.036 + drift * 0.044) * (1.0 + scatter * 0.42);
-        gl_FragColor = vec4(col, clamp(alpha, 0.0, 0.14));
+        float alpha = heightAtten * nearFade * farFade * (0.036 + drift * 0.044) * (1.0 + scatter * 0.42) * uOpacity;
+        gl_FragColor = vec4(col, clamp(alpha, 0.0, 0.34));
       }
     `,
     transparent: true,
@@ -232,12 +240,14 @@ export function createVolumetricAtmosphere(): VolumetricAtmosphere {
 
   return {
     group,
-    update: (elapsed, sunDir, sunColor) => {
+    update: (elapsed, sunDir, sunColor, hazeScale = 1.0, sunShaftScale = 1.0) => {
       hazeMat.uniforms.uTime.value = elapsed;
       hazeMat.uniforms.uSunDir.value.copy(sunDir).normalize();
       hazeMat.uniforms.uSunColor.value.copy(sunColor);
+      hazeMat.uniforms.uOpacity.value = Math.max(0, Math.min(3.5, hazeScale));
       shaftMat.uniforms.uTime.value = elapsed;
       shaftMat.uniforms.uSunColor.value.copy(sunColor);
+      shaftMat.uniforms.uOpacity.value = 0.16 * Math.max(0, Math.min(1.8, sunShaftScale));
 
       // Keep angled shafts aligned along the evening sun's horizontal azimuth
       const yaw = Math.atan2(sunDir.x, sunDir.z);

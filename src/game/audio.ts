@@ -3,6 +3,8 @@ export class ProceduralAudio {
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
   private ambientGain: GainNode | null = null;
+  private rainGain: GainNode | null = null;
+  private ambientFilter: BiquadFilterNode | null = null;
   private muted = false;
   private started = false;
 
@@ -41,6 +43,7 @@ export class ProceduralAudio {
       filter.type = 'lowpass';
       filter.frequency.value = 320;
 
+      this.ambientFilter = filter;
       this.ambientGain = this.ctx.createGain();
       this.ambientGain.gain.value = 0.06;
 
@@ -48,6 +51,30 @@ export class ProceduralAudio {
       filter.connect(this.ambientGain);
       this.ambientGain.connect(this.masterGain);
       src.start();
+
+      // Subtle procedural rain hiss loop (bandpass-filtered white noise)
+      const rainBuf = this.ctx.createBuffer(1, this.ctx.sampleRate * 2, this.ctx.sampleRate);
+      const rData = rainBuf.getChannelData(0);
+      for (let i = 0; i < rData.length; i++) {
+        rData[i] = (Math.random() * 2 - 1) * 0.55;
+      }
+      const rainSrc = this.ctx.createBufferSource();
+      rainSrc.buffer = rainBuf;
+      rainSrc.loop = true;
+
+      const rainFilter = this.ctx.createBiquadFilter();
+      rainFilter.type = 'bandpass';
+      rainFilter.frequency.value = 1450;
+      rainFilter.Q.value = 0.65;
+
+      this.rainGain = this.ctx.createGain();
+      this.rainGain.gain.value = 0;
+
+      rainSrc.connect(rainFilter);
+      rainFilter.connect(this.rainGain);
+      this.rainGain.connect(this.masterGain);
+      rainSrc.start();
+
       this.started = true;
     } catch {
       // Audio unavailable (e.g., restricted sandbox) — fail silently.
@@ -63,6 +90,58 @@ export class ProceduralAudio {
 
   isMuted(): boolean {
     return this.muted;
+  }
+
+  /** Smoothly adjusts procedural rain hiss and wind breeze ambience levels. */
+  setWeatherAudio(rainLevel: number, windLevel: number): void {
+    if (!this.ctx || this.ctx.state !== 'running') return;
+    const now = this.ctx.currentTime;
+    const r = Math.max(0, Math.min(1, rainLevel));
+    const w = Math.max(0, Math.min(1, windLevel));
+    if (this.rainGain) {
+      this.rainGain.gain.setTargetAtTime(r * 0.14, now, 0.35);
+    }
+    if (this.ambientGain) {
+      this.ambientGain.gain.setTargetAtTime(0.055 + w * 0.095, now, 0.45);
+    }
+    if (this.ambientFilter) {
+      this.ambientFilter.frequency.setTargetAtTime(300 + w * 420, now, 0.45);
+    }
+  }
+
+  /** Low distant thunder rumble synced with storm lightning strikes. */
+  playThunder(): void {
+    if (this.muted || !this.ctx || !this.masterGain || this.ctx.state !== 'running') return;
+    const now = this.ctx.currentTime;
+    const dur = 2.6;
+    const bufLen = Math.floor(this.ctx.sampleRate * dur);
+    const buf = this.ctx.createBuffer(1, bufLen, this.ctx.sampleRate);
+    const d = buf.getChannelData(0);
+    let last = 0;
+    for (let i = 0; i < bufLen; i++) {
+      const white = Math.random() * 2 - 1;
+      last = (last + 0.08 * white) / 1.08;
+      d[i] = last * 3.2;
+    }
+    const src = this.ctx.createBufferSource();
+    src.buffer = buf;
+
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(190, now);
+    filter.frequency.exponentialRampToValueAtTime(68, now + dur);
+
+    const gain = this.ctx.createGain();
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime(0.28, now + 0.08);
+    gain.gain.exponentialRampToValueAtTime(0.11, now + 0.65);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + dur);
+
+    src.connect(filter);
+    filter.connect(gain);
+    gain.connect(this.masterGain);
+    src.start(now);
+    src.stop(now + dur + 0.05);
   }
 
   playFootstep(running: boolean): void {
@@ -258,6 +337,8 @@ export class ProceduralAudio {
       this.ctx = null;
       this.masterGain = null;
       this.ambientGain = null;
+      this.rainGain = null;
+      this.ambientFilter = null;
       this.started = false;
     }
   }

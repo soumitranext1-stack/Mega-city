@@ -5,6 +5,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { GameHud } from './components/GameHud';
+import { GraphicsSettingsPanel } from './components/GraphicsSettingsPanel';
 import { LandmarkModal } from './components/LandmarkModal';
 import { PauseModal } from './components/PauseModal';
 import { RotateOverlay } from './components/RotateOverlay';
@@ -12,6 +13,7 @@ import { TitleOverlay } from './components/TitleOverlay';
 import { type LandmarkDef, type QualityPreset } from './game/config';
 import { createInitialCraftState } from './game/economy';
 import { type HudSnapshot, MegaCityEngine } from './game/engine';
+import { DEFAULT_GRAPHICS_SETTINGS } from './game/weather';
 
 const INITIAL_HUD: HudSnapshot = {
   phase: 'title',
@@ -37,6 +39,10 @@ const INITIAL_HUD: HudSnapshot = {
   craftProgress: 0,
   timeOfDay: 'morning',
   toastMessage: null,
+  graphicsSettings: DEFAULT_GRAPHICS_SETTINGS,
+  activeWeather: 'clear',
+  fps: 0,
+  effectiveFogDensity: 0.0019,
 };
 
 export default function App() {
@@ -45,6 +51,7 @@ export default function App() {
 
   const [hud, setHud] = useState<HudSnapshot>(INITIAL_HUD);
   const [activeLandmark, setActiveLandmark] = useState<LandmarkDef | null>(null);
+  const [graphicsOpen, setGraphicsOpen] = useState(false);
   const [forceTouch, setForceTouch] = useState(false);
   const [isTouchViewport, setIsTouchViewport] = useState(false);
   const [isPortraitMobile, setIsPortraitMobile] = useState(false);
@@ -101,9 +108,18 @@ export default function App() {
         setActiveLandmark(null);
         return;
       }
+      if (graphicsOpen && e.code === 'Escape' && !e.repeat) {
+        e.preventDefault();
+        setGraphicsOpen(false);
+        return;
+      }
       if ((e.code === 'Escape' || e.code === 'KeyP') && !e.repeat) {
-        if (hud.phase === 'playing') engine.setPhase('paused');
-        else if (hud.phase === 'paused') engine.setPhase('playing');
+        if (hud.phase === 'playing') {
+          setGraphicsOpen(false);
+          engine.setPhase('paused');
+        } else if (hud.phase === 'paused') {
+          engine.setPhase('playing');
+        }
       }
       if (e.code === 'KeyM' && !e.repeat) {
         engine.setMuted(!hud.muted);
@@ -111,10 +127,16 @@ export default function App() {
       if (e.code === 'KeyT' && !e.repeat && hud.phase === 'playing') {
         engine.cycleTimeOfDay();
       }
+      if (e.code === 'KeyV' && !e.repeat && hud.phase === 'playing') {
+        engine.cycleWeatherMode();
+      }
+      if (e.code === 'KeyG' && !e.repeat && hud.phase === 'playing') {
+        setGraphicsOpen((v) => !v);
+      }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [hud.phase, hud.muted, activeLandmark]);
+  }, [hud.phase, hud.muted, activeLandmark, graphicsOpen]);
 
   const showTouchControls = forceTouch || isTouchViewport;
 
@@ -156,14 +178,37 @@ export default function App() {
         <GameHud
           hud={hud}
           showTouchControls={showTouchControls}
-          onPause={() => engineRef.current?.setPhase('paused')}
+          graphicsOpen={graphicsOpen}
+          onPause={() => {
+            setGraphicsOpen(false);
+            engineRef.current?.setPhase('paused');
+          }}
           onToggleMute={() => engineRef.current?.setMuted(!hud.muted)}
           onCycleTime={() => engineRef.current?.cycleTimeOfDay()}
+          onCycleWeather={() => engineRef.current?.cycleWeatherMode()}
+          onToggleGraphics={() => setGraphicsOpen((v) => !v)}
           onInteract={() => engineRef.current?.triggerInteract()}
           onJump={() => engineRef.current?.triggerJump()}
           onVirtualMove={(x, y) => engineRef.current?.setVirtualMove(x, y)}
           onVirtualRun={(run) => engineRef.current?.setVirtualRun(run)}
           onTouchLook={(dx, dy) => engineRef.current?.applyTouchLookDelta(dx, dy)}
+        />
+      )}
+
+      {hud.phase === 'playing' && graphicsOpen && (
+        <GraphicsSettingsPanel
+          settings={hud.graphicsSettings}
+          activeWeather={hud.activeWeather}
+          qualityPreset={hud.qualityPreset}
+          resolvedQuality={hud.resolvedQuality}
+          timeOfDay={hud.timeOfDay}
+          fps={hud.fps}
+          effectiveFogDensity={hud.effectiveFogDensity}
+          onUpdateSettings={(patch) => engineRef.current?.updateGraphicsSettings(patch)}
+          onResetSettings={() => engineRef.current?.resetGraphicsSettings()}
+          onChangeQuality={handleChangeQuality}
+          onCycleTime={() => engineRef.current?.cycleTimeOfDay()}
+          onClose={() => setGraphicsOpen(false)}
         />
       )}
 
@@ -186,10 +231,18 @@ export default function App() {
           qualityPreset={hud.qualityPreset}
           resolvedQuality={hud.resolvedQuality}
           timeOfDay={hud.timeOfDay}
+          weatherMode={hud.graphicsSettings.weatherMode}
+          showFps={hud.graphicsSettings.showFps}
           muted={hud.muted}
           showTouchControls={forceTouch}
           onResume={() => engineRef.current?.setPhase('playing')}
           onChangeQuality={handleChangeQuality}
+          onChangeWeather={(mode) => engineRef.current?.setWeatherMode(mode)}
+          onToggleFps={() => engineRef.current?.toggleFpsOverlay()}
+          onOpenGraphics={() => {
+            engineRef.current?.setPhase('playing');
+            setGraphicsOpen(true);
+          }}
           onCycleTime={() => engineRef.current?.cycleTimeOfDay()}
           onToggleMute={() => engineRef.current?.setMuted(!hud.muted)}
           onToggleTouchControls={() => setForceTouch((v) => !v)}
@@ -203,6 +256,7 @@ export default function App() {
           }}
           onReturnTitle={() => {
             setActiveLandmark(null);
+            setGraphicsOpen(false);
             engineRef.current?.resetPlayerPosition();
             engineRef.current?.setPhase('title');
           }}

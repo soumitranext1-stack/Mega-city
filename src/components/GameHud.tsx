@@ -1,10 +1,15 @@
 import { useEffect, useRef } from 'react';
 import {
   ArrowUp,
+  CloudFog,
+  CloudLightning,
+  CloudRain,
+  CloudSnow,
   Compass,
   Hand,
   Moon,
   Pause,
+  SlidersHorizontal,
   Sun,
   Sunrise,
   Volume2,
@@ -17,20 +22,32 @@ import {
   type TimeOfDay,
 } from '../game/economy';
 import { type HudSnapshot } from '../game/engine';
+import { WEATHER_PRESETS, type WeatherType } from '../game/weather';
 import { DISTRICTS, LANDMARKS, ROAD_LINES } from '../game/world/districts';
 
 interface GameHudProps {
   hud: HudSnapshot;
   showTouchControls: boolean;
+  graphicsOpen: boolean;
   onPause: () => void;
   onToggleMute: () => void;
   onCycleTime: () => void;
+  onCycleWeather: () => void;
+  onToggleGraphics: () => void;
   onInteract: () => void;
   onJump: () => void;
   onVirtualMove: (x: number, y: number) => void;
   onVirtualRun: (run: boolean) => void;
   onTouchLook: (dx: number, dy: number) => void;
 }
+
+const WEATHER_ICON_MAP: Record<WeatherType, typeof Sun> = {
+  clear: Sun,
+  fog: CloudFog,
+  rain: CloudRain,
+  snow: CloudSnow,
+  storm: CloudLightning,
+};
 
 const TIME_META: Record<TimeOfDay, { label: string; icon: typeof Sun }> = {
   morning: { label: 'Morning', icon: Sun },
@@ -161,9 +178,12 @@ function MiniMap({ hud }: { hud: HudSnapshot }) {
 export function GameHud({
   hud,
   showTouchControls,
+  graphicsOpen,
   onPause,
   onToggleMute,
   onCycleTime,
+  onCycleWeather,
+  onToggleGraphics,
   onInteract,
   onJump,
   onVirtualMove,
@@ -186,6 +206,13 @@ export function GameHud({
   const rank = getCraftsmanRank(hud.craftState.totalRevenue);
   const timeInfo = TIME_META[hud.timeOfDay];
   const TimeIcon = timeInfo.icon;
+  const WeatherIcon = WEATHER_ICON_MAP[hud.activeWeather];
+  const weatherLabel =
+    hud.graphicsSettings.weatherMode === 'auto'
+      ? `Auto · ${WEATHER_PRESETS[hud.activeWeather].shortLabel}`
+      : WEATHER_PRESETS[hud.activeWeather].shortLabel;
+  const fpsColor =
+    hud.fps >= 50 ? '#6EE7B7' : hud.fps >= 30 ? '#FFD166' : '#F87171';
   const craftingProduct = PRODUCTS[hud.craftingProductId];
 
   const updateJoystick = (clientX: number, clientY: number) => {
@@ -273,6 +300,26 @@ export function GameHud({
               {contractDist}m · +${contract.bonusPayout}
             </span>
           </div>
+
+          {hud.graphicsSettings.showFps && (
+            <div
+              className="self-start px-2.5 py-1 flex items-center gap-2 text-[11px] font-mono-num font-semibold"
+              style={{
+                backgroundColor: 'rgba(16, 24, 36, 0.86)',
+                border: '1px solid rgba(255,255,255,0.16)',
+                borderRadius: '4px',
+              }}
+              data-testid="hud-fps"
+              aria-label={`Frames per second: ${hud.fps}`}
+            >
+              <span className="text-[#9EACC0] text-[10px] tracking-wider uppercase">
+                FPS
+              </span>
+              <span style={{ color: fpsColor }}>
+                {hud.fps > 0 ? hud.fps : '--'}
+              </span>
+            </div>
+          )}
         </div>
 
         {/* Right: Resources + Utility Buttons */}
@@ -324,6 +371,29 @@ export function GameHud({
             tabIndex={-1}
             onClick={(e) => {
               e.currentTarget.blur();
+              onCycleWeather();
+            }}
+            aria-label={`Change weather (current: ${weatherLabel})`}
+            title={`Weather: ${weatherLabel} (V)`}
+            data-testid="weather-button"
+            className="h-9 sm:h-10 px-2.5 flex items-center gap-1.5 text-[#F4F1EA] hover:bg-white/15 cursor-pointer transition-colors"
+            style={{
+              backgroundColor: 'rgba(16, 24, 36, 0.82)',
+              border: '1px solid rgba(255,255,255,0.16)',
+              borderRadius: '5px',
+            }}
+          >
+            <WeatherIcon className="w-4 h-4 text-[#93C5FD]" aria-hidden="true" />
+            <span className="hidden md:inline text-[11px] font-medium whitespace-nowrap">
+              {WEATHER_PRESETS[hud.activeWeather].shortLabel}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            tabIndex={-1}
+            onClick={(e) => {
+              e.currentTarget.blur();
               onCycleTime();
             }}
             aria-label={`Change lighting (current: ${timeInfo.label})`}
@@ -336,6 +406,33 @@ export function GameHud({
             }}
           >
             <TimeIcon className="w-4 h-4 text-[#FFD166]" />
+          </button>
+
+          <button
+            type="button"
+            tabIndex={-1}
+            onClick={(e) => {
+              e.currentTarget.blur();
+              onToggleGraphics();
+            }}
+            aria-label="Graphics and weather settings"
+            aria-expanded={graphicsOpen}
+            title="Graphics Settings (G)"
+            data-testid="graphics-button"
+            className={`w-9 h-9 sm:w-10 sm:h-10 flex items-center justify-center cursor-pointer transition-colors ${
+              graphicsOpen ? 'text-white' : 'text-[#F4F1EA] hover:bg-white/15'
+            }`}
+            style={{
+              backgroundColor: graphicsOpen
+                ? '#C9742A'
+                : 'rgba(16, 24, 36, 0.82)',
+              border: graphicsOpen
+                ? '1px solid #FFD166'
+                : '1px solid rgba(255,255,255,0.16)',
+              borderRadius: '5px',
+            }}
+          >
+            <SlidersHorizontal className="w-4 h-4" />
           </button>
 
           <button
@@ -461,7 +558,7 @@ export function GameHud({
               textShadow: '0 1px 2px rgba(0,0,0,0.65)',
             }}
           >
-            WASD Move · Shift Run · Space Jump · Drag Look · T Lighting · E Inspect · Esc Pause
+            WASD Move · Shift Run · Space Jump · Drag Look · T Light · V Weather · G Graphics · E Inspect · Esc Pause
           </div>
         )}
       </div>
