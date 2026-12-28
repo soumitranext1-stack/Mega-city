@@ -580,6 +580,7 @@ export class MegaCityEngine {
         return;
       }
       this.disposeRealTextures = disposeFn;
+      this.city.syncLawnTextures();
       if (this.renderer.shadowMap.enabled) {
         this.renderer.shadowMap.needsUpdate = true;
       }

@@ -960,60 +960,6 @@ export function buildWayfindingKiosk(
 }
 
 /**
- * 14. Sculpted Granite Planter Box with Clipped Hedge & Flower Clusters
- */
-export function buildPlanterBox(
-  mats: CityMaterials,
-  opts?: { width?: number; depth?: number; flower?: 'gold' | 'lavender' },
-): THREE.Group {
-  const g = new THREE.Group();
-  const w = opts?.width ?? 2.6;
-  const d = opts?.depth ?? 1.25;
-  const flowerMat = opts?.flower === 'lavender' ? mats.flowerLavender : mats.flowerGold;
-
-  g.add(boxPart(w, 0.62, d, mats.granite, 0, 0, 0));
-  g.add(boxPart(w - 0.22, 0.1, d - 0.22, mats.dirtSoil, 0, 0.56, 0, false, true));
-  g.add(boxPart(w - 0.42, 0.48, d - 0.42, mats.foliageDark, 0, 0.62, 0, true, true));
-
-  // Sculpted stone rim lip around top of planter box
-  g.add(boxPart(w + 0.16, 0.1, d + 0.16, mats.concreteWarm, 0, 0.58, 0, false, true));
-
-  // Denser organic multi-bloom flowering tufts atop planter hedge
-  const rows = 2;
-  const cols = Math.max(5, Math.floor(w * 2.6));
-  for (let r = 0; r < rows; r++) {
-    for (let c = 0; c < cols; c++) {
-      const fx = -(w * 0.36) + (c / Math.max(1, cols - 1)) * (w * 0.72) + ((r % 2) ? 0.08 : -0.06);
-      const fz = (r === 0 ? -1 : 1) * (d * 0.16) + Math.sin(c * 2.1 + r) * 0.06;
-      const rad = 0.075 + ((c * 3 + r) % 3) * 0.018;
-      const bloom = new THREE.Mesh(new THREE.IcosahedronGeometry(rad, 0), flowerMat);
-      bloom.position.set(fx, 1.11 + ((c + r) % 2) * 0.035, fz);
-      bloom.scale.set(1.15, 0.78, 1.1);
-      g.add(bloom);
-    }
-  }
-  return g;
-}
-
-/**
- * 15. Stainless Cylindrical Street Litter Bin
- */
-export function buildLitterBin(mats: CityMaterials): THREE.Group {
-  const g = new THREE.Group();
-  const body = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.22, 0.86, 12), mats.paintedSteelDark);
-  body.position.y = 0.43;
-  body.castShadow = true;
-  g.add(body);
-  const rim = new THREE.Mesh(new THREE.CylinderGeometry(0.25, 0.25, 0.1, 12), mats.stainlessSteel);
-  rim.position.y = 0.88;
-  g.add(rim);
-  const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.25, 0.12, 12), mats.stainlessSteel);
-  cap.position.y = 1.04;
-  g.add(cap);
-  return g;
-}
-
-/**
  * 16. Multi-Part Deciduous Urban Tree with Branching Limbs & Distance THREE.LOD
  * High detail (<58m): tapered bark trunk, 4 forked angled limbs, layered foliage puffs.
  * Low detail (>=58m): clean 2-mesh silhouette to protect mobile GPU frame times.

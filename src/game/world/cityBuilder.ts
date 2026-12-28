@@ -8,10 +8,8 @@ import {
   buildBench,
   buildBusShelter,
   buildFountain,
-  buildLitterBin,
   buildLuxuryVilla,
   buildPergola,
-  buildPlanterBox,
   buildRetailBuilding,
   buildSkyscraper,
   buildStreetlight,
@@ -40,6 +38,7 @@ import {
   type FoliageAssetBank,
   type TreeSpecies,
 } from './foliage';
+import { buildRealisticLawns, buildRealisticPlanter } from './landscaping';
 
 export interface CityWorld {
   root: THREE.Group;
@@ -50,6 +49,7 @@ export interface CityWorld {
   waterRipples: THREE.Mesh[];
   petals: FallingPetalsSystem;
   foliageBank: FoliageAssetBank;
+  syncLawnTextures: () => void;
   populateExternalProps: (pack: ExternalAssetPack) => void;
   updateStreaming: (playerX: number, playerZ: number, radius: number) => number;
   updateLandmarkMarkers: (playerX: number, playerZ: number) => void;
@@ -430,28 +430,58 @@ export function buildMegaCity(
     root.add(pad);
   }
 
-  // --- 4. CIVIC PLAZA SHOWCASE (Lawn beds, Pergolas, Granite Rings, Planters, Kiosk) ---
-  const lawnPatches: Array<[number, number, number, number]> = [
-    [17, -23, 18, 15],
-    [17, 22, 18, 14],
-    [-17, -23, 18, 15],
-    [-17, 30, 14, 10],
-  ];
-  for (const [lx, lz, lw, ld] of lawnPatches) {
-    const curbFrame = new THREE.Mesh(
-      new THREE.BoxGeometry(lw + 0.9, 0.34, ld + 0.9),
-      mats.granite,
-    );
-    curbFrame.position.set(lx, swH + 0.17, lz);
-    curbFrame.castShadow = false;
-    curbFrame.receiveShadow = true;
-    getChunk(lx, lz).add(curbFrame);
+  // Shared photographic alpha-cutout foliage asset bank (used by trees, shrubs & planters)
+  const foliageBank = createFoliageAssetBank(maxAnisotropy);
 
-    const lawn = new THREE.Mesh(new THREE.BoxGeometry(lw, 0.1, ld), mats.grass);
-    lawn.position.set(lx, swH + 0.32, lz);
-    lawn.receiveShadow = true;
-    getChunk(lx, lz).add(lawn);
-  }
+  // --- 4. CIVIC PLAZA SHOWCASE (Realistic Lawns, Pergolas, Granite Rings, Planters, Kiosk) ---
+  const lawnRes = buildRealisticLawns(
+    [
+      { x: 17, z: -23, w: 18, d: 15 },
+      { x: 17, z: 22, w: 18, d: 14 },
+      { x: -17, z: -23, w: 18, d: 15 },
+      { x: -17, z: 30, w: 14, d: 10 },
+    ],
+    swH,
+    mats,
+    foliageBank.leafMat.oak,
+    getChunk,
+    [
+      // Keep pergolas, Cafe Verde patio tables & hero oak trunks clear of tall shrubs/grass
+      { x: -16.5, z: -22.5, rx: 4.1, rz: 2.5 },
+      { x: 16.5, z: -22.5, rx: 4.1, rz: 2.5 },
+      { x: 22.5, z: 19.5, rx: 1.9, rz: 1.9 },
+      { x: 22.5, z: 24.5, rx: 1.9, rz: 1.9 },
+      { x: 18.5, z: 22, rx: 1.2, rz: 1.2 },
+      { x: -16.5, z: 32, rx: 1.2, rz: 1.2 },
+    ],
+  );
+  const syncLawnTextures = (): void => {
+    for (const item of lawnRes.lawnMaterials) {
+      if (mats.grass.map) {
+        const t = mats.grass.map.clone();
+        t.repeat.set(item.repeatX, item.repeatY);
+        t.needsUpdate = true;
+        item.mat.map = t;
+        localTextures.push(t);
+      }
+      if (mats.grass.normalMap) {
+        const t = mats.grass.normalMap.clone();
+        t.repeat.set(item.repeatX, item.repeatY);
+        t.needsUpdate = true;
+        item.mat.normalMap = t;
+        item.mat.normalScale.set(1.45, 1.45);
+        localTextures.push(t);
+      }
+      if (mats.grass.roughnessMap) {
+        const t = mats.grass.roughnessMap.clone();
+        t.repeat.set(item.repeatX, item.repeatY);
+        t.needsUpdate = true;
+        item.mat.roughnessMap = t;
+        localTextures.push(t);
+      }
+      item.mat.needsUpdate = true;
+    }
+  };
 
   // Decorative dark granite plaza medallion rings around Founder's Fountain
   const innerPlazaRing = new THREE.Mesh(new THREE.RingGeometry(8.2, 11.4, 40), mats.granite);
@@ -547,11 +577,11 @@ export function buildMegaCity(
   addStatic(buildPergola(mats), -16.5, swH + 0.34, -22.5, 0, { w: 7.4, d: 4.2, pad: 0.1 });
   addStatic(buildPergola(mats), 16.5, swH + 0.34, -22.5, 0, { w: 7.4, d: 4.2, pad: 0.1 });
 
-  // Sculpted granite planter boxes with gold/lavender flower beds framing spawn promenade
-  addStatic(buildPlanterBox(mats, { width: 3.2, depth: 1.3, flower: 'gold' }), -6.2, swH, 23, 0, { w: 3.2, d: 1.3 });
-  addStatic(buildPlanterBox(mats, { width: 3.2, depth: 1.3, flower: 'lavender' }), 6.2, swH, 23, 0, { w: 3.2, d: 1.3 });
-  addStatic(buildPlanterBox(mats, { width: 3.0, depth: 1.25, flower: 'lavender' }), -6.2, swH, -15, 0, { w: 3.0, d: 1.25 });
-  addStatic(buildPlanterBox(mats, { width: 3.0, depth: 1.25, flower: 'gold' }), 6.2, swH, -15, 0, { w: 3.0, d: 1.25 });
+  // Realistic sculpted granite planters with real alpha-cutout shrubs, ornamental grasses & clustered blooms
+  addStatic(buildRealisticPlanter(mats, foliageBank.leafMat.oak, { width: 3.2, depth: 1.3, flower: 'gold', seed: 101 }), -6.2, swH, 23, 0, { w: 3.2, d: 1.3 });
+  addStatic(buildRealisticPlanter(mats, foliageBank.leafMat.oak, { width: 3.2, depth: 1.3, flower: 'lavender', seed: 202 }), 6.2, swH, 23, 0, { w: 3.2, d: 1.3 });
+  addStatic(buildRealisticPlanter(mats, foliageBank.leafMat.oak, { width: 3.0, depth: 1.25, flower: 'lavender', seed: 303 }), -6.2, swH, -15, 0, { w: 3.0, d: 1.25 });
+  addStatic(buildRealisticPlanter(mats, foliageBank.leafMat.oak, { width: 3.0, depth: 1.25, flower: 'gold', seed: 404 }), 6.2, swH, -15, 0, { w: 3.0, d: 1.25 });
 
   // Civic Wayfinding Map Kiosk beside South-East plaza approach
   addStatic(buildWayfindingKiosk(mats, maxAnisotropy), 6.2, swH, 32, -0.35, { w: 1.6, d: 0.6 });
@@ -601,17 +631,12 @@ export function buildMegaCity(
     getProxyChunk(0, 0).add(fProxy);
   }
 
-  // Circular plaza benches facing Founder's Fountain (rotated OBBs) + litter bins (circles)
+  // Circular plaza benches facing Founder's Fountain (rotated OBBs)
   for (let i = 0; i < 6; i++) {
     const ang = (i / 6) * Math.PI * 2 + Math.PI / 6;
     const bx = Math.sin(ang) * 10.2;
     const bz = Math.cos(ang) * 10.2;
     addStatic(buildBench(mats), bx, swH, bz, ang + Math.PI, { w: 1.9, d: 0.7, pad: 0.14 });
-    if (i % 2 === 0) {
-      const lx = Math.sin(ang + 0.16) * 10.9;
-      const lz = Math.cos(ang + 0.16) * 10.9;
-      addStatic(buildLitterBin(mats), lx, swH, lz, 0, { w: 0.5, d: 0.5, circleRadius: 0.3 });
-    }
   }
 
   // --- 5. SIGNATURE ARTISAN WORKSHOP HQ & CAFE VERDE ---
@@ -847,7 +872,6 @@ export function buildMegaCity(
   }
 
   // --- 13. REALISTIC 3-TIER LOD TREES (Sakura Cherry Blossom, Oak, Golden) & FALLING PETALS ---
-  const foliageBank = createFoliageAssetBank(maxAnisotropy);
   const petalSources: Array<{ x: number; z: number; species: TreeSpecies }> = [];
 
   const soilCollarGeo = new THREE.CylinderGeometry(0.86, 0.98, 0.12, 10);
@@ -1239,12 +1263,6 @@ export function buildMegaCity(
       { id: 'fire_hydrant', x: 44.2, y: swH, z: -40, rotY: Math.PI, targetHeight: 0.85, collider: { w: 0.55, d: 0.55, pad: 0.05 } },
       { id: 'fire_hydrant', x: -44.2, y: swH, z: -40, rotY: 0, targetHeight: 0.85, collider: { w: 0.55, d: 0.55, pad: 0.05 } },
 
-      // Real metal trash cans around Civic Plaza & Retail Strip
-      { id: 'metal_trash_can', x: -7.5, y: swH, z: 29, rotY: 0, targetHeight: 0.92, collider: { w: 0.56, d: 0.56, pad: 0.05 } },
-      { id: 'metal_trash_can', x: 7.5, y: swH, z: 29, rotY: 0, targetHeight: 0.92, collider: { w: 0.56, d: 0.56, pad: 0.05 } },
-      { id: 'metal_trash_can', x: 66.5, y: swH, z: -9.5, rotY: 0, targetHeight: 0.92, collider: { w: 0.56, d: 0.56, pad: 0.05 } },
-      { id: 'metal_trash_can', x: 24.2, y: swH, z: 22, rotY: 0, targetHeight: 0.92, collider: { w: 0.56, d: 0.56, pad: 0.05 } },
-
       // Real street utility boxes near intersections
       { id: 'utility_box_01', x: -43.5, y: swH, z: 16, rotY: Math.PI * 0.5, targetHeight: 1.25, collider: { w: 0.9, d: 0.65, pad: 0.08 } },
       { id: 'utility_box_01', x: 65, y: swH, z: -38, rotY: -Math.PI * 0.5, targetHeight: 1.25, collider: { w: 0.9, d: 0.65, pad: 0.08 } },
@@ -1284,6 +1302,7 @@ export function buildMegaCity(
     waterRipples,
     petals,
     foliageBank,
+    syncLawnTextures,
     populateExternalProps,
     updateStreaming,
     updateLandmarkMarkers,
@@ -1291,11 +1310,12 @@ export function buildMegaCity(
       root.traverse((obj) => {
         if (obj instanceof THREE.Mesh || obj instanceof THREE.InstancedMesh) {
           if (!obj.userData.sharedTreeGeo) obj.geometry.dispose();
-          if (obj.userData.isWaterRipple && obj.material instanceof THREE.Material) {
+          if ((obj.userData.isWaterRipple || obj.userData.localPlanterMat) && obj.material instanceof THREE.Material) {
             obj.material.dispose();
           }
         }
       });
+      for (const d of lawnRes.disposables) d.dispose();
       soilCollarGeo.dispose();
       petals.dispose();
       foliageBank.dispose();

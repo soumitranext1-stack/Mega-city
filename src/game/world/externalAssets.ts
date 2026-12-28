@@ -13,7 +13,6 @@ export type PropModelId =
   | 'utility_box_01'
   | 'concrete_road_barrier'
   | 'fire_hydrant'
-  | 'metal_trash_can'
   | 'bench_vice_01'
   | 'tool_cart'
   | 'metal_toolbox'
@@ -297,23 +296,23 @@ export async function applyRealPbrTextures(
       mats.woodDark.color.setHex(0x7c5a40);
     })(),
 
-    // Park grass ground
+    // Park grass ground (global terrain scale; civic lawn beds clone with per-bed physical repeats)
     (async () => {
       const [diff, nor, rough] = await Promise.all([
-        loadTex('grass_ground/diff.jpg', true, 24, 24),
-        loadTex('grass_ground/nor.jpg', false, 24, 24),
-        loadTex('grass_ground/rough.jpg', false, 24, 24),
+        loadTex('grass_ground/diff.jpg', true, 96, 96),
+        loadTex('grass_ground/nor.jpg', false, 96, 96),
+        loadTex('grass_ground/rough.jpg', false, 96, 96),
       ]);
       if (diff) mats.grass.map = diff;
       if (nor) {
         mats.grass.normalMap = nor;
-        mats.grass.normalScale.set(0.85, 0.85);
+        mats.grass.normalScale.set(0.9, 0.9);
       }
       if (rough) {
         mats.grass.roughnessMap = rough;
-        mats.grass.roughness = 0.98;
+        mats.grass.roughness = 0.96;
       }
-      mats.grass.color.setHex(0xb8c89e);
+      mats.grass.color.setHex(0xc4d4a2);
       mats.grass.needsUpdate = true;
     })(),
   ];
@@ -369,7 +368,6 @@ export async function loadExternalPropModels(
     'utility_box_01',
     'concrete_road_barrier',
     'fire_hydrant',
-    'metal_trash_can',
     'bench_vice_01',
     'tool_cart',
     'metal_toolbox',
